@@ -1,0 +1,6 @@
+{
+  "name": "SmartOMR Pro",
+  "description": "Sistem Koreksi Lembar Jawaban Komputer (LJK), Pemindai Bulatan NISN Otomatis, dan Analisis Butir Soal Berbasis Web.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": []
+}
