@@ -578,33 +578,33 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
     (flashMode === 'on' || (flashMode === 'auto' && frameQuality.isLowLight));
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
-          <h1 className="font-display text-2xl font-bold text-slate-900">
+          <h1 className="font-display text-lg font-bold text-slate-900 sm:text-2xl dark:text-white">
             Pindai Kamera OMR &amp; Koreksi Instan
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Deteksi otomatis 4 sudut kertas, pengunci anti-blur, penyesuaian cahaya/flash, dan koreksi ketuk langsung.
+          <p className="mt-0.5 text-xs text-slate-600 sm:mt-1 sm:text-sm dark:text-slate-400">
+            Deteksi otomatis 4 sudut kertas, pengunci anti-blur, Flash otomatis, dan koreksi ketuk langsung.
           </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap gap-2">
+        <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-wrap">
           <button
             type="button"
             onClick={handleRunSimulation}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--app-accent)] bg-[var(--app-accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--app-accent-text)] hover:opacity-90 whitespace-nowrap"
           >
-            <Sparkles className="h-4 w-4" />
-            Simulasi Pindai LJK
+            <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+            Simulasi LJK
           </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
-            <ImageUp className="h-4 w-4" />
-            Unggah Foto LJK
+            <ImageUp className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+            Unggah Foto
           </button>
           <input
             ref={fileInputRef}
@@ -616,7 +616,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
           <button
             type="button"
             onClick={() => (cameraActive ? stopCamera() : startCamera())}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+            className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--app-accent)] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[var(--app-accent-hover)] sm:col-span-1 whitespace-nowrap"
           >
             <Camera className="h-4 w-4" />
             {cameraActive ? 'Matikan Kamera' : 'Buka Kamera OMR'}
@@ -625,9 +625,9 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
       </div>
 
       {/* Exam & Advanced Sensitivity Calibration Bar */}
-      <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-12 md:items-center">
+      <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3.5 sm:gap-4 sm:p-4 md:grid-cols-12 md:items-center dark:border-slate-800 dark:bg-slate-900">
         <div className="min-w-0 md:col-span-5">
-          <label htmlFor="scan-exam-sel" className="block text-xs font-semibold text-slate-700">
+          <label htmlFor="scan-exam-sel" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
             Ujian Aktif
           </label>
           <select
@@ -637,7 +637,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
               onSelectExam(e.target.value);
               setScanOutput(null);
             }}
-            className="mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
+            className="mt-1 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
           >
             {exams.map((ex) => (
               <option key={ex.id} value={ex.id}>
@@ -649,8 +649,8 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
 
         <div className="md:col-span-4">
           <div className="flex items-center justify-between gap-2">
-            <label htmlFor="scan-sens" className="text-xs font-semibold text-slate-700">
-              Sensitivitas Sensor OMR: <span className="font-mono">{Math.round(sensitivity * 100)}%</span>
+            <label htmlFor="scan-sens" className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+              Sensitivitas OMR: <span className="font-mono">{Math.round(sensitivity * 100)}%</span>
             </label>
             <div className="flex gap-1">
               {[
@@ -664,8 +664,8 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                   onClick={() => setSensitivity(preset.val)}
                   className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                     Math.abs(sensitivity - preset.val) < 0.03
-                      ? 'bg-emerald-700 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      ? 'bg-[var(--app-accent)] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
                   }`}
                 >
                   {preset.label}
@@ -681,12 +681,12 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
             step={0.02}
             value={sensitivity}
             onChange={(e) => setSensitivity(Number(e.target.value))}
-            className="mt-2 w-full accent-emerald-700"
+            className="mt-2 w-full accent-[var(--app-accent)]"
           />
         </div>
 
         <div className="md:col-span-3">
-          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700">
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
             <span className="inline-flex items-center gap-1.5">
               <Sun className="h-3.5 w-3.5 text-amber-600" />
               Penguat Cahaya Redup
@@ -695,7 +695,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
               type="checkbox"
               checked={lowLightBoost}
               onChange={(e) => setLowLightBoost(e.target.checked)}
-              className="h-4 w-4 accent-emerald-700"
+              className="h-4 w-4 accent-[var(--app-accent)]"
             />
           </label>
         </div>
@@ -1075,17 +1075,17 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
           {/* Right: Student Match, Score Summary & Quick Editor */}
           <section className="space-y-4 lg:col-span-5">
             {/* NISN & Student Lookup Card */}
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 sm:text-xs dark:text-slate-400">
                   Identitas Terbaca (NISN)
                 </span>
-                <span className="font-mono text-xs text-slate-500">
-                  Akurasi Citra {scanOutput.confidence}%
+                <span className="font-mono text-[11px] text-slate-500 sm:text-xs">
+                  Akurasi {scanOutput.confidence}%
                 </span>
               </div>
 
-              <div className="mt-3 flex flex-wrap gap-1">
+              <div className="mt-2.5 grid grid-cols-10 gap-1 sm:mt-3">
                 {editableNisnDigits.map((digit, idx) => (
                   <input
                     key={idx}
@@ -1097,22 +1097,22 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                       const val = e.target.value.replace(/\D/g, '');
                       if (val) handleToggleNisnDigit(idx, val[0]);
                     }}
-                    className={`h-9 w-8 rounded-md border text-center font-mono text-sm font-bold ${
+                    className={`h-8 w-full rounded-md border text-center font-mono text-xs font-bold sm:h-9 sm:text-sm ${
                       digit === '?'
                         ? 'border-amber-400 bg-amber-50 text-amber-800'
-                        : 'border-slate-300 bg-slate-50 text-slate-900'
+                        : 'border-slate-300 bg-slate-50 text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
                     }`}
                   />
                 ))}
               </div>
 
-              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+              <div className="mt-3.5 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:mt-4 sm:p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
                 {matchedStudent ? (
                   <div className="flex items-start gap-2.5">
-                    <UserCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+                    <UserCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--app-accent-text)] sm:h-5 sm:w-5" />
                     <div>
-                      <p className="text-sm font-bold text-slate-900">{matchedStudent.name}</p>
-                      <p className="text-xs text-slate-600">
+                      <p className="text-sm font-bold text-slate-900 dark:text-white">{matchedStudent.name}</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
                         Kelas <span className="font-mono font-semibold">{matchedStudent.className}</span>
                         <span className="mx-1.5">·</span>
                         NISN <span className="font-mono">{matchedStudent.nisn}</span>
@@ -1120,8 +1120,8 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-start gap-2.5 text-amber-800">
-                    <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <div className="flex items-start gap-2.5 text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 sm:h-5 sm:w-5" />
                     <div className="text-xs">
                       <p className="font-semibold">NISN ({currentNisn}) belum ditemukan di Master Siswa.</p>
                       <p className="mt-0.5">Ketuk bulatan NISN pada gambar atau koreksi digit di atas.</p>
@@ -1143,8 +1143,8 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
               )}
 
               {activeExam.packageMode === 'multi' && (
-                <div className="mt-4 flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-700">Paket Soal:</span>
+                <div className="mt-3.5 flex items-center justify-between sm:mt-4">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Paket Soal:</span>
                   <div className="flex gap-1">
                     {(['A', 'B', 'C'] as PackageCode[]).map((pkg) => (
                       <button
@@ -1156,8 +1156,8 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                         }}
                         className={`rounded-md px-3 py-1 font-mono text-xs font-bold ${
                           editablePackage === pkg
-                            ? 'bg-emerald-700 text-white'
-                            : 'border border-slate-300 text-slate-700'
+                            ? 'bg-[var(--app-accent)] text-white'
+                            : 'border border-slate-300 text-slate-700 dark:border-slate-700 dark:text-slate-200'
                         }`}
                       >
                         {pkg}
@@ -1169,18 +1169,18 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
             </div>
 
             {/* Score Summary Card */}
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-end justify-between">
                 <div>
-                  <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 sm:text-xs dark:text-slate-400">
                     Nilai Akhir
                   </span>
-                  <p className="mt-1 font-mono text-4xl font-extrabold tabular-nums text-slate-900">
+                  <p className="mt-1 font-mono text-3xl font-extrabold tabular-nums text-slate-900 sm:text-4xl dark:text-white">
                     {liveScore.finalScore}
                   </p>
                 </div>
                 <span
-                  className={`rounded-md px-3 py-1 text-xs font-bold ${
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-bold sm:px-3 sm:text-xs ${
                     liveScore.passed
                       ? 'bg-emerald-100 text-emerald-800'
                       : 'bg-rose-100 text-rose-800'
@@ -1190,38 +1190,38 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                 </span>
               </div>
 
-              <div className="mt-4 grid grid-cols-4 gap-2 border-t border-slate-100 pt-4 text-center">
+              <div className="mt-3.5 grid grid-cols-4 gap-2 border-t border-slate-100 pt-3.5 text-center sm:mt-4 sm:pt-4 dark:border-slate-800">
                 <div>
                   <p className="text-[11px] text-slate-500">Benar</p>
-                  <p className="font-mono text-base font-bold tabular-nums text-emerald-700">
+                  <p className="font-mono text-base font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
                     {liveScore.correctCount}
                   </p>
                 </div>
                 <div>
                   <p className="text-[11px] text-slate-500">Salah</p>
-                  <p className="font-mono text-base font-bold tabular-nums text-rose-700">
+                  <p className="font-mono text-base font-bold tabular-nums text-rose-700 dark:text-rose-400">
                     {liveScore.wrongCount}
                   </p>
                 </div>
                 <div>
                   <p className="text-[11px] text-slate-500">Kosong</p>
-                  <p className="font-mono text-base font-bold tabular-nums text-amber-700">
+                  <p className="font-mono text-base font-bold tabular-nums text-amber-700 dark:text-amber-400">
                     {liveScore.blankCount}
                   </p>
                 </div>
                 <div>
                   <p className="text-[11px] text-slate-500">Ganda</p>
-                  <p className="font-mono text-base font-bold tabular-nums text-slate-700">
+                  <p className="font-mono text-base font-bold tabular-nums text-slate-700 dark:text-slate-300">
                     {liveScore.doubleCount}
                   </p>
                 </div>
               </div>
 
-              <div className="mt-5 flex flex-col gap-2">
+              <div className="mt-4 flex flex-col gap-2 sm:mt-5">
                 <button
                   type="button"
                   onClick={handleSaveResult}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--app-accent)] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[var(--app-accent-hover)] sm:text-sm"
                 >
                   <Save className="h-4 w-4" />
                   {duplicateScan ? 'Perbarui Nilai Siswa' : 'Simpan Hasil ke Rekap Nilai'}
@@ -1229,20 +1229,20 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                 <button
                   type="button"
                   onClick={() => setScanOutput(null)}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
-                  Bersihkan &amp; Pindai Lembar Berikutnya
+                  Bersihkan &amp; Pindai Berikutnya
                 </button>
               </div>
             </div>
 
             {/* Compact Quick Answer List for easy tap correction */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+              <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
                 Koreksi Cepat per Nomor Soal
               </h3>
-              <div className="grid max-h-56 grid-cols-2 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+              <div className="grid max-h-56 grid-cols-2 gap-1.5 overflow-y-auto pr-1">
                 {editableAnswers.map((ans, qIdx) => {
                   const keyLetter = activeKey[qIdx] ?? 'A';
                   const isBonus = bonusSet.has(qIdx + 1) || keyLetter === 'BONUS';
@@ -1250,18 +1250,18 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                   return (
                     <div
                       key={qIdx}
-                      className="flex items-center justify-between rounded border border-slate-100 bg-slate-50 px-2 py-1 text-xs"
+                      className="flex items-center justify-between rounded border border-slate-100 bg-slate-50 px-2 py-1 text-xs dark:border-slate-800 dark:bg-slate-800/60"
                     >
-                      <span className="font-mono font-bold text-slate-600">
+                      <span className="font-mono font-bold text-slate-600 dark:text-slate-400">
                         {String(qIdx + 1).padStart(2, '0')}
                       </span>
                       <span
                         className={`font-mono font-bold ${
                           ok
-                            ? 'text-emerald-700'
+                            ? 'text-emerald-700 dark:text-emerald-400'
                             : ans === 'KOSONG' || ans === 'GANDA'
-                              ? 'text-amber-700'
-                              : 'text-rose-700'
+                              ? 'text-amber-700 dark:text-amber-400'
+                              : 'text-rose-700 dark:text-rose-400'
                         }`}
                       >
                         {ans === 'KOSONG' ? '-' : ans === 'GANDA' ? '2x' : ans}
@@ -1277,13 +1277,13 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
           </section>
         </div>
       ) : (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
-          <ScanLine className="mx-auto h-10 w-10 text-emerald-700" />
-          <h2 className="mt-3 font-display text-lg font-bold text-slate-900">
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center sm:p-10 dark:border-slate-700 dark:bg-slate-900">
+          <ScanLine className="mx-auto h-9 w-9 text-[var(--app-accent-text)] sm:h-10 sm:w-10" />
+          <h2 className="mt-2.5 font-display text-base font-bold text-slate-900 sm:mt-3 sm:text-lg dark:text-white">
             Siap Memindai Lembar Jawaban
           </h2>
-          <p className="mx-auto mt-1.5 max-w-lg text-sm text-slate-600">
-            Buka kamera perangkat untuk memindai langsung dengan pengunci anti-blur &amp; Flash otomatis, unggah foto LJK dari galeri, atau klik <strong>Simulasi Pindai LJK</strong>.
+          <p className="mx-auto mt-1 max-w-lg text-xs text-slate-600 sm:mt-1.5 sm:text-sm dark:text-slate-400">
+            Buka kamera perangkat untuk memindai langsung dengan pengunci anti-blur &amp; Flash otomatis, unggah foto LJK, atau klik <strong>Simulasi LJK</strong>.
           </p>
         </div>
       )}

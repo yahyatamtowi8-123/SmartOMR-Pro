@@ -19,22 +19,66 @@
   }
 }
 
-/* Global Dark Mode Semantic Surface & Text Overrides */
+:root {
+  --app-bg: #f4f8f6;
+  --app-surface: #ffffff;
+  --app-surface-muted: #edf5f1;
+  --app-border: #dce8e1;
+  --app-sidebar: #0c1a17;
+  --app-accent: #047857;
+  --app-accent-hover: #065f46;
+  --app-accent-text: #047857;
+  --app-accent-soft: rgba(4, 120, 87, 0.1);
+}
+
+html.dark {
+  --app-bg: #06110e;
+  --app-surface: #0b1915;
+  --app-surface-muted: #11251f;
+  --app-border: #1a332b;
+  --app-sidebar: #071411;
+  --app-accent: #059669;
+  --app-accent-hover: #10b981;
+  --app-accent-text: #34d399;
+  --app-accent-soft: rgba(16, 185, 129, 0.16);
+}
+
+/* Global Theme Surface & Text Integration (Light & Dark Color Palettes) */
+body {
+  background-color: var(--app-bg);
+}
+
+html[data-palette] .bg-slate-50 {
+  background-color: var(--app-bg);
+}
+
+html[data-palette] .bg-white {
+  background-color: var(--app-surface);
+}
+
+html[data-palette] .bg-white\/95 {
+  background-color: color-mix(in srgb, var(--app-surface) 95%, transparent);
+}
+
+html[data-palette] .border-slate-200 {
+  border-color: var(--app-border);
+}
+
 html.dark body {
-  background-color: #020617;
+  background-color: var(--app-bg);
   color: #f1f5f9;
 }
 
 html.dark .bg-slate-50 {
-  background-color: #0b1220;
+  background-color: var(--app-surface-muted);
 }
 
 html.dark .bg-slate-100 {
-  background-color: #111c30;
+  background-color: var(--app-surface-muted);
 }
 
 html.dark .bg-white {
-  background-color: #0f172a;
+  background-color: var(--app-surface);
 }
 
 html.dark .text-slate-900 {
@@ -58,11 +102,11 @@ html.dark .text-slate-500 {
 }
 
 html.dark .border-slate-100 {
-  border-color: #1e293b;
+  border-color: var(--app-border);
 }
 
 html.dark .border-slate-200 {
-  border-color: #1e293b;
+  border-color: var(--app-border);
 }
 
 html.dark .border-slate-300 {
@@ -72,7 +116,7 @@ html.dark .border-slate-300 {
 html.dark input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
 html.dark select,
 html.dark textarea {
-  background-color: #0f172a;
+  background-color: var(--app-surface);
   color: #f8fafc;
   border-color: #334155;
 }
@@ -85,11 +129,11 @@ html.dark textarea::placeholder {
 html.dark .hover\:bg-slate-50:hover,
 html.dark .hover\:bg-slate-50\/70:hover,
 html.dark .hover\:bg-slate-50\/40:hover {
-  background-color: #1e293b;
+  background-color: var(--app-surface-muted);
 }
 
 html.dark .hover\:bg-slate-100:hover {
-  background-color: #1e293b;
+  background-color: var(--app-surface-muted);
 }
 
 /* Preserve physical white LJK sheet containers even in dark mode */
@@ -178,3 +222,96 @@ html.dark .ljk-paper-surface {
     animation: none;
   }
 }
+
+/* Official Sign in with Google Material Button */
+.gsi-material-button {
+  user-select: none;
+  -webkit-user-select: none;
+  appearance: none;
+  background-color: #ffffff;
+  background-image: none;
+  border: 1px solid #747775;
+  border-radius: 8px;
+  box-sizing: border-box;
+  color: #1f1f1f;
+  cursor: pointer;
+  font-family: "Roboto", ui-sans-serif, system-ui, sans-serif;
+  font-size: 14px;
+  height: 40px;
+  letter-spacing: 0.25px;
+  outline: none;
+  overflow: hidden;
+  padding: 0 14px;
+  position: relative;
+  text-align: center;
+  transition: background-color 0.218s, border-color 0.218s, box-shadow 0.218s;
+  vertical-align: middle;
+  white-space: nowrap;
+  width: 100%;
+  min-width: min-content;
+}
+
+.gsi-material-button .gsi-material-button-icon {
+  height: 20px;
+  margin-right: 12px;
+  min-width: 20px;
+  width: 20px;
+}
+
+.gsi-material-button .gsi-material-button-content-wrapper {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  height: 100%;
+  justify-content: center;
+  position: relative;
+  width: 100%;
+}
+
+.gsi-material-button .gsi-material-button-contents {
+  flex-grow: 0;
+  font-family: "Roboto", ui-sans-serif, system-ui, sans-serif;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gsi-material-button .gsi-material-button-state {
+  transition: opacity 0.218s;
+  inset: 0;
+  opacity: 0;
+  position: absolute;
+}
+
+.gsi-material-button:disabled {
+  cursor: default;
+  background-color: #ffffff61;
+  border-color: #1f1f1f1f;
+}
+
+.gsi-material-button:disabled .gsi-material-button-contents,
+.gsi-material-button:disabled .gsi-material-button-icon {
+  opacity: 38%;
+}
+
+.gsi-material-button:not(:disabled):hover {
+  box-shadow: 0 1px 2px 0 rgba(60, 64, 67, 0.3), 0 1px 3px 1px rgba(60, 64, 67, 0.15);
+}
+
+.gsi-material-button:not(:disabled):hover .gsi-material-button-state {
+  background-color: #303030;
+  opacity: 8%;
+}
+
+html.dark .gsi-material-button {
+  background-color: #131314;
+  border-color: #8e918f;
+  color: #e3e3e3;
+}
+
+html.dark .gsi-material-button:not(:disabled):hover .gsi-material-button-state {
+  background-color: #ffffff;
+  opacity: 8%;
+}
+

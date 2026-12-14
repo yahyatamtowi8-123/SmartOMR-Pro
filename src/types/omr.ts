@@ -15,6 +15,7 @@ export interface UserAccount {
   role: UserRole;
   fullName: string;
   nip: string;
+  googleEmail?: string;
   subjects: string[];
   classes: string[];
   isActive: boolean;
@@ -39,6 +40,7 @@ export interface StudentRecord {
 }
 
 export type ThemeMode = 'light' | 'dark';
+export type ColorPaletteOption = 'emerald' | 'indigo' | 'ocean' | 'plum' | 'rose' | 'amber';
 export type AppFontOption = 'jakarta' | 'poppins' | 'nunito' | 'ibm_plex';
 export type BackgroundImageOption =
   | 'none'
@@ -54,6 +56,7 @@ export type BackgroundAnimationOption =
 
 export interface AppearanceSettings {
   themeMode: ThemeMode;
+  colorPalette?: ColorPaletteOption;
   fontFamily: AppFontOption;
   backgroundImageMode: BackgroundImageOption;
   customBackgroundImageDataUrl?: string | null;

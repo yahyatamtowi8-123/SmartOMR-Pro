@@ -208,14 +208,14 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
     editingExam?.choiceCount === 4 ? ['A', 'B', 'C', 'D'] : ['A', 'B', 'C', 'D', 'E'];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900">
+          <h1 className="font-display text-lg font-bold text-slate-900 sm:text-2xl dark:text-white">
             Ujian &amp; Kunci Jawaban Saya
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Atur struktur soal (20–50 nomor), opsi A–D/A–E, multi-paket, soal bonus, dan kunci jawaban.
+          <p className="mt-0.5 text-xs text-slate-600 sm:mt-1 sm:text-sm dark:text-slate-400">
+            Atur struktur soal (20–50 nomor), opsi A–D/A–E, multi-paket, dan kunci jawaban.
           </p>
         </div>
 
@@ -223,7 +223,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
           <button
             type="button"
             onClick={openCreate}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--app-accent)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--app-accent-hover)] sm:w-auto sm:py-2.5 sm:text-sm whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
             Buat Ujian Baru
@@ -234,9 +234,9 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
       {savedToast && (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800"
+          className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 sm:px-4 sm:py-3 sm:text-sm"
         >
-          <CheckCircle2 className="h-4 w-4" />
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
           Ujian dan kunci jawaban berhasil disimpan.
         </div>
       )}
@@ -244,25 +244,25 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
       {editingExam ? (
         <form
           onSubmit={handleSave}
-          className="space-y-6 rounded-xl border border-slate-200 bg-white p-6"
+          className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:space-y-6 sm:p-6 dark:border-slate-800 dark:bg-slate-900"
         >
-          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-            <h2 className="font-display text-lg font-bold text-slate-900">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3 sm:pb-4 dark:border-slate-800">
+            <h2 className="font-display text-base font-bold text-slate-900 sm:text-lg dark:text-white">
               {isNewExam ? 'Buat Paket Ujian Baru' : `Edit Ujian: ${editingExam.name}`}
             </h2>
             <button
               type="button"
               onClick={() => setEditingExam(null)}
               aria-label="Tutup editor ujian"
-              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
             <div className="sm:col-span-2">
-              <label htmlFor="ex-name" className="block text-xs font-semibold text-slate-700">
+              <label htmlFor="ex-name" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
                 Nama Ujian
               </label>
               <input
@@ -272,12 +272,12 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                 value={editingExam.name}
                 onChange={(e) => setEditingExam({ ...editingExam, name: e.target.value })}
                 placeholder="Contoh: Penilaian Akhir Semester (PAS) Ganjil"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
             <div>
-              <label htmlFor="ex-subj" className="block text-xs font-semibold text-slate-700">
+              <label htmlFor="ex-subj" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
                 Mata Pelajaran
               </label>
               <input
@@ -288,7 +288,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                 value={editingExam.subject}
                 onChange={(e) => setEditingExam({ ...editingExam, subject: e.target.value })}
                 placeholder="Contoh: Matematika"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
               <datalist id="guru-subjects-list">
                 {teacherSubjects.map((s) => (
@@ -297,78 +297,82 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
               </datalist>
             </div>
 
-            <div>
-              <label htmlFor="ex-date" className="block text-xs font-semibold text-slate-700">
-                Tanggal Ujian
-              </label>
-              <input
-                id="ex-date"
-                type="date"
-                value={editingExam.examDate}
-                onChange={(e) => setEditingExam({ ...editingExam, examDate: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm"
-              />
+            <div className="grid grid-cols-2 gap-3 sm:col-span-2 sm:grid-cols-2 lg:col-span-1">
+              <div>
+                <label htmlFor="ex-date" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Tanggal Ujian
+                </label>
+                <input
+                  id="ex-date"
+                  type="date"
+                  value={editingExam.examDate}
+                  onChange={(e) => setEditingExam({ ...editingExam, examDate: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 sm:px-3.5 sm:text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="ex-kkm" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  KKM
+                </label>
+                <input
+                  id="ex-kkm"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={editingExam.kkm}
+                  onChange={(e) => setEditingExam({ ...editingExam, kkm: Number(e.target.value) })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:col-span-2 lg:col-span-2 lg:grid-cols-2">
+              <div>
+                <label htmlFor="ex-qcount" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Jumlah Soal
+                </label>
+                <select
+                  id="ex-qcount"
+                  value={editingExam.questionCount}
+                  onChange={(e) =>
+                    setEditingExam(
+                      resizeKeys(editingExam, Number(e.target.value) as QuestionCountOption)
+                    )
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  {QUESTION_COUNTS.map((cnt) => (
+                    <option key={cnt} value={cnt}>
+                      {cnt} Soal PG
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="ex-choices" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Opsi Jawaban
+                </label>
+                <select
+                  id="ex-choices"
+                  value={editingExam.choiceCount}
+                  onChange={(e) =>
+                    setEditingExam({
+                      ...editingExam,
+                      choiceCount: Number(e.target.value) as ChoiceCountOption,
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  <option value={4}>4 Opsi (A – D)</option>
+                  <option value={5}>5 Opsi (A – E)</option>
+                </select>
+              </div>
             </div>
 
             <div>
-              <label htmlFor="ex-kkm" className="block text-xs font-semibold text-slate-700">
-                KKM (Batas Tuntas)
-              </label>
-              <input
-                id="ex-kkm"
-                type="number"
-                min={0}
-                max={100}
-                value={editingExam.kkm}
-                onChange={(e) => setEditingExam({ ...editingExam, kkm: Number(e.target.value) })}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="ex-qcount" className="block text-xs font-semibold text-slate-700">
-                Jumlah Soal
-              </label>
-              <select
-                id="ex-qcount"
-                value={editingExam.questionCount}
-                onChange={(e) =>
-                  setEditingExam(
-                    resizeKeys(editingExam, Number(e.target.value) as QuestionCountOption)
-                  )
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm"
-              >
-                {QUESTION_COUNTS.map((cnt) => (
-                  <option key={cnt} value={cnt}>
-                    {cnt} Soal Pilihan Ganda
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="ex-choices" className="block text-xs font-semibold text-slate-700">
-                Opsi Jawaban
-              </label>
-              <select
-                id="ex-choices"
-                value={editingExam.choiceCount}
-                onChange={(e) =>
-                  setEditingExam({
-                    ...editingExam,
-                    choiceCount: Number(e.target.value) as ChoiceCountOption,
-                  })
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm"
-              >
-                <option value={4}>4 Opsi (A – D)</option>
-                <option value={5}>5 Opsi (A – E)</option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="ex-papersize" className="block text-xs font-semibold text-slate-700">
+              <label htmlFor="ex-papersize" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
                 Ukuran Kertas LJK
               </label>
               <select
@@ -380,7 +384,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                     paperSize: e.target.value as PaperSizeOption,
                   })
                 }
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
                 <option value="a4">A4 Penuh (210 × 297 mm)</option>
                 <option value="half_a4">Setengah A4 / A5 (148 × 210 mm)</option>
@@ -388,7 +392,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
             </div>
 
             <div>
-              <label htmlFor="ex-pkgmode" className="block text-xs font-semibold text-slate-700">
+              <label htmlFor="ex-pkgmode" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
                 Mode Paket Soal
               </label>
               <select
@@ -399,15 +403,15 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                   setEditingExam({ ...editingExam, packageMode: mode });
                   if (mode === 'single') setActivePackageTab('A');
                 }}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
                 <option value="single">Paket Tunggal</option>
-                <option value="multi">Multi-Paket (Paket A, B, C)</option>
+                <option value="multi">Multi-Paket (A, B, C)</option>
               </select>
             </div>
 
             <div>
-              <label htmlFor="ex-scoremode" className="block text-xs font-semibold text-slate-700">
+              <label htmlFor="ex-scoremode" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
                 Mode Penilaian
               </label>
               <select
@@ -422,7 +426,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                     },
                   })
                 }
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
                 <option value="scale100">Skala Otomatis 0 – 100</option>
                 <option value="custom">Poin Kustom (Benar / Salah / Kosong)</option>
@@ -431,10 +435,10 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
           </div>
 
           {editingExam.scoring.mode === 'custom' && (
-            <div className="grid grid-cols-3 gap-3 rounded-lg bg-slate-50 p-4">
+            <div className="grid grid-cols-3 gap-2.5 rounded-lg bg-slate-50 p-3 sm:gap-3 sm:p-4 dark:bg-slate-800/60">
               <div>
-                <label htmlFor="sc-b" className="block text-xs font-semibold text-slate-700">
-                  Poin Benar
+                <label htmlFor="sc-b" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Benar
                 </label>
                 <input
                   id="sc-b"
@@ -447,12 +451,12 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                       scoring: { ...editingExam.scoring, correctPoints: Number(e.target.value) },
                     })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label htmlFor="sc-s" className="block text-xs font-semibold text-slate-700">
-                  Poin Salah
+                <label htmlFor="sc-s" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Salah
                 </label>
                 <input
                   id="sc-s"
@@ -465,12 +469,12 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                       scoring: { ...editingExam.scoring, wrongPoints: Number(e.target.value) },
                     })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label htmlFor="sc-k" className="block text-xs font-semibold text-slate-700">
-                  Poin Kosong
+                <label htmlFor="sc-k" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Kosong
                 </label>
                 <input
                   id="sc-k"
@@ -483,7 +487,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                       scoring: { ...editingExam.scoring, blankPoints: Number(e.target.value) },
                     })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -491,10 +495,10 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
 
           {/* Target Classes Selector */}
           <div>
-            <span className="block text-xs font-semibold text-slate-700">
+            <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
               Kelas Peserta Ujian
             </span>
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="mt-2 flex flex-wrap gap-1.5 sm:gap-2">
               {availableClasses.map((cls) => {
                 const selected = editingExam.targetClasses.includes(cls);
                 return (
@@ -502,10 +506,10 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                     key={cls}
                     type="button"
                     onClick={() => handleToggleClass(cls)}
-                    className={`rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition-colors ${
+                    className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-semibold transition-colors sm:px-3 sm:py-1.5 ${
                       selected
-                        ? 'border-emerald-700 bg-emerald-700 text-white'
-                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        ? 'border-[var(--app-accent)] bg-[var(--app-accent)] text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
                     }`}
                   >
                     {cls}
@@ -516,19 +520,19 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
           </div>
 
           {/* Interactive Answer Key Editor */}
-          <div className="border-t border-slate-200 pt-5">
+          <div className="border-t border-slate-200 pt-4 sm:pt-5 dark:border-slate-800">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h3 className="font-display text-base font-bold text-slate-900">
+                <h3 className="font-display text-sm font-bold text-slate-900 sm:text-base dark:text-white">
                   Input Kunci Jawaban &amp; Soal Bonus
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Klik huruf opsi atau tempel deretan kunci cepat. Klik &quot;Bonus&quot; untuk menganulir nomor tertentu.
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Klik huruf opsi atau tempel deretan kunci cepat. Klik ikon kilau untuk soal bonus.
                 </p>
               </div>
 
               {editingExam.packageMode === 'multi' && (
-                <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
+                <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 sm:flex dark:bg-slate-800">
                   {(['A', 'B', 'C'] as PackageCode[]).map((pkg) => (
                     <button
                       key={pkg}
@@ -536,8 +540,8 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                       onClick={() => setActivePackageTab(pkg)}
                       className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
                         activePackageTab === pkg
-                          ? 'bg-emerald-700 text-white'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-[var(--app-accent)] text-white'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
                       }`}
                     >
                       Paket {pkg}
@@ -548,27 +552,27 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
             </div>
 
             {/* Quick Paste */}
-            <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
               <input
                 type="text"
                 value={pasteInput}
                 onChange={(e) => setPasteInput(e.target.value)}
-                placeholder={`Tempel cepat ${editingExam.questionCount} huruf (misal: ABCDEABCDE...)`}
+                placeholder={`Tempel cepat ${editingExam.questionCount} huruf (misal: ABCDE...)`}
                 aria-label="Tempel cepat string kunci jawaban"
-                className="min-w-[260px] flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
               <button
                 type="button"
                 onClick={handleApplyPasteKey}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <ClipboardPaste className="h-3.5 w-3.5" />
-                Terapkan String Kunci
+                Terapkan Kunci
               </button>
             </div>
 
             {/* Interactive Grid */}
-            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="mt-3.5 grid grid-cols-1 gap-2 sm:mt-4 sm:grid-cols-2 sm:gap-2.5 lg:grid-cols-4">
               {Array.from({ length: editingExam.questionCount }, (_, idx) => {
                 const qNum = idx + 1;
                 const activeVal = editingExam.answerKeys[activePackageTab][idx] ?? 'A';
@@ -577,11 +581,13 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                 return (
                   <div
                     key={qNum}
-                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
-                      isBonus ? 'border-amber-300 bg-amber-50/70' : 'border-slate-200 bg-slate-50/50'
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 sm:px-3 ${
+                      isBonus
+                        ? 'border-amber-300 bg-amber-50/70 dark:border-amber-700 dark:bg-amber-950/30'
+                        : 'border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-800/40'
                     }`}
                   >
-                    <span className="w-6 font-mono text-xs font-bold tabular-nums text-slate-700">
+                    <span className="w-6 font-mono text-xs font-bold tabular-nums text-slate-700 dark:text-slate-300">
                       {String(qNum).padStart(2, '0')}.
                     </span>
 
@@ -597,8 +603,8 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                             aria-label={`Soal ${qNum} kunci ${letter}`}
                             className={`h-7 w-7 rounded-md font-mono text-xs font-bold transition-colors ${
                               selected
-                                ? 'bg-emerald-700 text-white'
-                                : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40'
+                                ? 'bg-[var(--app-accent)] text-white'
+                                : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
                             }`}
                           >
                             {letter}
@@ -614,7 +620,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                       className={`rounded px-1.5 py-1 text-[10px] font-semibold ${
                         isBonus
                           ? 'bg-amber-600 text-white'
-                          : 'border border-slate-200 bg-white text-slate-500 hover:text-amber-700'
+                          : 'border border-slate-200 bg-white text-slate-500 hover:text-amber-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
                       }`}
                     >
                       <Sparkles className="inline h-3 w-3" />
@@ -631,28 +637,28 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
             </p>
           )}
 
-          <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
+          <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3.5 sm:flex sm:justify-end sm:gap-3 sm:pt-4 dark:border-slate-800">
             <button
               type="button"
               onClick={() => setEditingExam(null)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+              className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 sm:text-sm dark:border-slate-700 dark:text-slate-200"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--app-accent)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--app-accent-hover)] sm:px-5 sm:text-sm"
             >
               <Save className="h-4 w-4" />
-              Simpan Ujian &amp; Kunci
+              Simpan Ujian
             </button>
           </div>
         </form>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2">
           {exams.length === 0 ? (
-            <div className="col-span-full rounded-xl border border-slate-200 bg-white p-10 text-center">
-              <p className="text-sm text-slate-600">
+            <div className="col-span-full rounded-xl border border-slate-200 bg-white p-8 text-center sm:p-10 dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-xs text-slate-600 sm:text-sm dark:text-slate-400">
                 Belum ada ujian. Klik &quot;Buat Ujian Baru&quot; untuk menyiapkan kunci jawaban.
               </p>
             </div>
@@ -660,62 +666,58 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
             exams.map((ex) => (
               <article
                 key={ex.id}
-                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5"
+                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900"
               >
                 <div>
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h2 className="font-display text-base font-bold text-slate-900">
-                        {ex.name}
-                      </h2>
-                      <p className="mt-1 text-xs text-slate-500">
-                        <span>{ex.subject}</span>
-                        <span className="mx-1.5" aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">{ex.examDate}</span>
-                        <span className="mx-1.5" aria-hidden="true">·</span>
-                        <span>KKM {ex.kkm}</span>
-                      </p>
-                    </div>
-                  </div>
+                  <h2 className="font-display text-sm font-bold text-slate-900 sm:text-base dark:text-white">
+                    {ex.name}
+                  </h2>
+                  <p className="mt-1 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+                    <span>{ex.subject}</span>
+                    <span className="mx-1.5" aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">{ex.examDate}</span>
+                    <span className="mx-1.5" aria-hidden="true">·</span>
+                    <span>KKM {ex.kkm}</span>
+                  </p>
 
-                  <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
+                  <div className="mt-2.5 flex flex-wrap gap-x-2.5 gap-y-1 text-[11px] text-slate-600 sm:mt-3 sm:text-xs dark:text-slate-400">
                     <span className="font-mono">{ex.questionCount} soal</span>
                     <span aria-hidden="true">·</span>
                     <span>Opsi A–{ex.choiceCount === 4 ? 'D' : 'E'}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{ex.paperSize === 'half_a4' ? 'Setengah A4 (A5)' : 'A4 Penuh'}</span>
+                    <span>{ex.paperSize === 'half_a4' ? 'Setengah A4' : 'A4 Penuh'}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{ex.packageMode === 'multi' ? 'Paket A/B/C' : 'Paket Tunggal'}</span>
+                    <span>{ex.packageMode === 'multi' ? 'Paket A/B/C' : 'Tunggal'}</span>
                     {ex.bonusQuestions.length > 0 && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-amber-700 font-medium">
-                          {ex.bonusQuestions.length} soal bonus
+                        <span className="font-medium text-amber-700 dark:text-amber-400">
+                          {ex.bonusQuestions.length} bonus
                         </span>
                       </>
                     )}
                   </div>
 
-                  <p className="mt-2 text-xs text-slate-500">
-                    Kelas: <span className="font-mono text-slate-700">{ex.targetClasses.join(', ') || '-'}</span>
+                  <p className="mt-1.5 text-[11px] text-slate-500 sm:mt-2 sm:text-xs dark:text-slate-400">
+                    Kelas: <span className="font-mono text-slate-700 dark:text-slate-200">{ex.targetClasses.join(', ') || '-'}</span>
                   </p>
                 </div>
 
-                <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 sm:mt-5 sm:pt-4 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => onNavigateToPrint(ex.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
-                    <Printer className="h-3.5 w-3.5" />
-                    Cetak LJK A4
+                    <Printer className="h-3.5 w-3.5 text-[var(--app-accent-text)]" />
+                    Cetak LJK
                   </button>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => openEdit(ex)}
                       aria-label={`Edit ujian ${ex.name}`}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                       Edit
@@ -724,7 +726,7 @@ export const ExamManager: React.FC<ExamManagerProps> = ({
                       type="button"
                       onClick={() => onDeleteExam(ex.id)}
                       aria-label={`Hapus ujian ${ex.name}`}
-                      className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                      className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:text-slate-400"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>

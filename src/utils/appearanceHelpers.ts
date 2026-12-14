@@ -1,4 +1,220 @@
-import { AppFontOption, AppearanceSettings, BackgroundImageOption } from '../types/omr';
+import {
+  AppFontOption,
+  AppearanceSettings,
+  BackgroundImageOption,
+  ColorPaletteOption,
+} from '../types/omr';
+
+export interface ColorPaletteSpec {
+  id: ColorPaletteOption;
+  label: string;
+  description: string;
+  swatchLight: string;
+  swatchDark: string;
+  light: {
+    bg: string;
+    surface: string;
+    surfaceMuted: string;
+    border: string;
+    sidebar: string;
+    accent: string;
+    accentHover: string;
+    accentText: string;
+    accentSoft: string;
+  };
+  dark: {
+    bg: string;
+    surface: string;
+    surfaceMuted: string;
+    border: string;
+    sidebar: string;
+    accent: string;
+    accentHover: string;
+    accentText: string;
+    accentSoft: string;
+  };
+}
+
+export const COLOR_PALETTES: ColorPaletteSpec[] = [
+  {
+    id: 'emerald',
+    label: 'Zamrud Klasik',
+    description: 'Hijau zamrud segar & bersih',
+    swatchLight: '#047857',
+    swatchDark: '#10b981',
+    light: {
+      bg: '#f4f8f6',
+      surface: '#ffffff',
+      surfaceMuted: '#edf5f1',
+      border: '#dce8e1',
+      sidebar: '#0c1a17',
+      accent: '#047857',
+      accentHover: '#065f46',
+      accentText: '#047857',
+      accentSoft: 'rgba(4, 120, 87, 0.1)',
+    },
+    dark: {
+      bg: '#06110e',
+      surface: '#0b1915',
+      surfaceMuted: '#11251f',
+      border: '#1a332b',
+      sidebar: '#071411',
+      accent: '#059669',
+      accentHover: '#10b981',
+      accentText: '#34d399',
+      accentSoft: 'rgba(16, 185, 129, 0.16)',
+    },
+  },
+  {
+    id: 'indigo',
+    label: 'Nila Akademik',
+    description: 'Biru nila formal & fokus',
+    swatchLight: '#4338ca',
+    swatchDark: '#6366f1',
+    light: {
+      bg: '#f4f6fb',
+      surface: '#ffffff',
+      surfaceMuted: '#eef1fa',
+      border: '#dde2f2',
+      sidebar: '#0f172a',
+      accent: '#4338ca',
+      accentHover: '#3730a3',
+      accentText: '#4338ca',
+      accentSoft: 'rgba(67, 56, 202, 0.1)',
+    },
+    dark: {
+      bg: '#070b18',
+      surface: '#0d1326',
+      surfaceMuted: '#141c38',
+      border: '#1f294d',
+      sidebar: '#080c1c',
+      accent: '#4f46e5',
+      accentHover: '#6366f1',
+      accentText: '#818cf8',
+      accentSoft: 'rgba(99, 102, 241, 0.18)',
+    },
+  },
+  {
+    id: 'ocean',
+    label: 'Biru Samudra',
+    description: 'Biru laut jernih & sejuk',
+    swatchLight: '#0369a1',
+    swatchDark: '#0ea5e9',
+    light: {
+      bg: '#f2f8fc',
+      surface: '#ffffff',
+      surfaceMuted: '#e8f3fa',
+      border: '#d6e7f2',
+      sidebar: '#091926',
+      accent: '#0369a1',
+      accentHover: '#075985',
+      accentText: '#0369a1',
+      accentSoft: 'rgba(3, 105, 161, 0.1)',
+    },
+    dark: {
+      bg: '#05101b',
+      surface: '#0a1929',
+      surfaceMuted: '#10253b',
+      border: '#19334d',
+      sidebar: '#061220',
+      accent: '#0284c7',
+      accentHover: '#0ea5e9',
+      accentText: '#38bdf8',
+      accentSoft: 'rgba(14, 165, 233, 0.16)',
+    },
+  },
+  {
+    id: 'plum',
+    label: 'Ungu Anggrek',
+    description: 'Violet lembut & modern',
+    swatchLight: '#6d28d9',
+    swatchDark: '#8b5cf6',
+    light: {
+      bg: '#f7f5fb',
+      surface: '#ffffff',
+      surfaceMuted: '#f0ecfa',
+      border: '#e2dbf2',
+      sidebar: '#171026',
+      accent: '#6d28d9',
+      accentHover: '#5b21b6',
+      accentText: '#6d28d9',
+      accentSoft: 'rgba(109, 40, 217, 0.1)',
+    },
+    dark: {
+      bg: '#0d0818',
+      surface: '#140e24',
+      surfaceMuted: '#1d1533',
+      border: '#2b2047',
+      sidebar: '#0f091d',
+      accent: '#7c3aed',
+      accentHover: '#8b5cf6',
+      accentText: '#a78bfa',
+      accentSoft: 'rgba(139, 92, 246, 0.18)',
+    },
+  },
+  {
+    id: 'rose',
+    label: 'Merah Delima',
+    description: 'Mawar hangat & tegas',
+    swatchLight: '#be123c',
+    swatchDark: '#f43f5e',
+    light: {
+      bg: '#fbf5f6',
+      surface: '#ffffff',
+      surfaceMuted: '#f9ecef',
+      border: '#efdde2',
+      sidebar: '#200f15',
+      accent: '#be123c',
+      accentHover: '#9f1239',
+      accentText: '#be123c',
+      accentSoft: 'rgba(190, 18, 60, 0.1)',
+    },
+    dark: {
+      bg: '#14080d',
+      surface: '#1d0d14',
+      surfaceMuted: '#29131d',
+      border: '#3d1c2b',
+      sidebar: '#16090e',
+      accent: '#e11d48',
+      accentHover: '#f43f5e',
+      accentText: '#fda4af',
+      accentSoft: 'rgba(244, 63, 94, 0.18)',
+    },
+  },
+  {
+    id: 'amber',
+    label: 'Emas Hangat',
+    description: 'Kuning keemasan & netral hangat',
+    swatchLight: '#b45309',
+    swatchDark: '#f59e0b',
+    light: {
+      bg: '#faf7f2',
+      surface: '#ffffff',
+      surfaceMuted: '#f6efe4',
+      border: '#ebe0cf',
+      sidebar: '#1c150c',
+      accent: '#b45309',
+      accentHover: '#92400e',
+      accentText: '#b45309',
+      accentSoft: 'rgba(180, 83, 9, 0.1)',
+    },
+    dark: {
+      bg: '#130e07',
+      surface: '#1c150b',
+      surfaceMuted: '#271e10',
+      border: '#3a2d18',
+      sidebar: '#140f08',
+      accent: '#d97706',
+      accentHover: '#f59e0b',
+      accentText: '#fbbf24',
+      accentSoft: 'rgba(245, 158, 11, 0.18)',
+    },
+  },
+];
+
+export function getPaletteSpec(paletteId?: ColorPaletteOption): ColorPaletteSpec {
+  return COLOR_PALETTES.find((p) => p.id === paletteId) ?? COLOR_PALETTES[0];
+}
 
 export const FONT_OPTIONS: Array<{
   id: AppFontOption;
@@ -89,11 +305,25 @@ export function getPresetBackgroundDataUrl(
 export function applyAppearanceToDocument(appearance: AppearanceSettings): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  if (appearance.themeMode === 'dark') {
+  const isDark = appearance.themeMode === 'dark';
+  if (isDark) {
     root.classList.add('dark');
   } else {
     root.classList.remove('dark');
   }
+
+  const palette = getPaletteSpec(appearance.colorPalette);
+  const tokens = isDark ? palette.dark : palette.light;
+  root.setAttribute('data-palette', palette.id);
+  root.style.setProperty('--app-bg', tokens.bg);
+  root.style.setProperty('--app-surface', tokens.surface);
+  root.style.setProperty('--app-surface-muted', tokens.surfaceMuted);
+  root.style.setProperty('--app-border', tokens.border);
+  root.style.setProperty('--app-sidebar', tokens.sidebar);
+  root.style.setProperty('--app-accent', tokens.accent);
+  root.style.setProperty('--app-accent-hover', tokens.accentHover);
+  root.style.setProperty('--app-accent-text', tokens.accentText);
+  root.style.setProperty('--app-accent-soft', tokens.accentSoft);
 
   const fontSpec = FONT_OPTIONS.find((f) => f.id === appearance.fontFamily) ?? FONT_OPTIONS[0];
   root.style.setProperty('--font-sans', fontSpec.sansFamily);

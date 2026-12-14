@@ -2,6 +2,7 @@ import { AppDatabase, AppearanceSettings, ExamConfig, StudentRecord, UserAccount
 
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   themeMode: 'light',
+  colorPalette: 'emerald',
   fontFamily: 'jakarta',
   backgroundImageMode: 'none',
   customBackgroundImageDataUrl: null,

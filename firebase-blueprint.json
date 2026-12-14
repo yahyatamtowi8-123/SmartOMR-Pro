@@ -1,0 +1,219 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Marker document granting administrator access to a verified Firebase user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "WorkspaceMeta": {
+      "title": "WorkspaceMeta",
+      "description": "Workspace document storing school identity, calibration settings, and appearance preferences.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "departmentName": { "type": "string", "maxLength": 160 },
+        "schoolAddress": { "type": "string", "maxLength": 240 },
+        "academicYear": { "type": "string", "maxLength": 40 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"], "maxLength": 16 },
+        "principalName": { "type": "string", "maxLength": 120 },
+        "principalNip": { "type": "string", "maxLength": 40 },
+        "defaultKkm": { "type": "number" },
+        "defaultOmrSensitivity": { "type": "number" },
+        "appearance": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "schoolName", "academicYear", "semester", "defaultKkm", "defaultOmrSensitivity", "createdAt", "updatedAt"]
+    },
+    "SchoolMember": {
+      "title": "SchoolMember",
+      "description": "Verified Google email granted access to a shared school workspace.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["admin", "guru"], "maxLength": 16 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "email", "role", "fullName", "addedByUid", "createdAt", "updatedAt"]
+    },
+    "StudentDoc": {
+      "title": "StudentDoc",
+      "description": "Student master record with 10-digit NISN.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nisn": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{10}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "className": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "gender": { "type": "string", "enum": ["L", "P"], "maxLength": 2 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "nisn", "name", "className", "gender", "createdAt", "updatedAt"]
+    },
+    "TeacherDoc": {
+      "title": "TeacherDoc",
+      "description": "Teacher profile metadata (without password credentials).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "guru"], "maxLength": 16 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "nip": { "type": "string", "maxLength": 40 },
+        "googleEmail": { "type": "string", "maxLength": 200 },
+        "subjects": { "type": "array", "description": "Max 30 subjects" },
+        "classes": { "type": "array", "description": "Max 40 classes" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "username", "role", "fullName", "nip", "subjects", "classes", "isActive", "createdAt", "updatedAt"]
+    },
+    "ExamDoc": {
+      "title": "ExamDoc",
+      "description": "Exam configuration and answer keys (A/B/C packages, 20-50 questions).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherName": { "type": "string", "maxLength": 160 },
+        "teacherNip": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "targetClasses": { "type": "array" },
+        "examDate": { "type": "string", "maxLength": 32 },
+        "kkm": { "type": "number" },
+        "questionCount": { "type": "number" },
+        "choiceCount": { "type": "number" },
+        "paperSize": { "type": "string", "enum": ["a4", "half_a4"], "maxLength": 16 },
+        "packageMode": { "type": "string", "enum": ["single", "multi"], "maxLength": 16 },
+        "scoring": { "type": "object" },
+        "answerKeys": { "type": "object" },
+        "bonusQuestions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "teacherId", "name", "subject", "targetClasses", "examDate", "kkm", "questionCount", "choiceCount", "packageMode", "scoring", "answerKeys", "bonusQuestions", "createdAt", "updatedAt"]
+    },
+    "ScanResultDoc": {
+      "title": "ScanResultDoc",
+      "description": "Scanned OMR answer sheet score and detected responses.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "nisn": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "className": { "type": "string", "maxLength": 40 },
+        "packageCode": { "type": "string", "enum": ["A", "B", "C"], "maxLength": 4 },
+        "answers": { "type": "array" },
+        "correctCount": { "type": "number" },
+        "wrongCount": { "type": "number" },
+        "blankCount": { "type": "number" },
+        "doubleCount": { "type": "number" },
+        "finalScore": { "type": "number" },
+        "passed": { "type": "boolean" },
+        "confidence": { "type": "number" },
+        "manuallyCorrected": { "type": "boolean" },
+        "scannedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "examId", "teacherId", "nisn", "studentName", "className", "packageCode", "answers", "correctCount", "wrongCount", "blankCount", "doubleCount", "finalScore", "passed", "confidence", "manuallyCorrected", "scannedAt", "createdAt", "updatedAt"]
+    },
+    "SheetLinkDoc": {
+      "title": "SheetLinkDoc",
+      "description": "Saved Google Sheets spreadsheet connection.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spreadsheetId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "spreadsheetUrl": { "type": "string", "maxLength": 400 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "sheetTitle": { "type": "string", "maxLength": 120 },
+        "kind": { "type": "string", "enum": ["students", "results"], "maxLength": 20 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "spreadsheetId", "title", "kind", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Administrator privilege marker documents."
+    },
+    "/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMeta" },
+      "description": "Shared school workspace settings and appearance metadata."
+    },
+    "/schools/{schoolId}/members/{memberEmail}": {
+      "schema": { "$ref": "#/entities/SchoolMember" },
+      "description": "Authorized verified teacher emails for shared school access."
+    },
+    "/schools/{schoolId}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentDoc" },
+      "description": "Shared school master student NISN records."
+    },
+    "/schools/{schoolId}/teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/TeacherDoc" },
+      "description": "Shared school teacher profiles."
+    },
+    "/schools/{schoolId}/exams/{examId}": {
+      "schema": { "$ref": "#/entities/ExamDoc" },
+      "description": "Shared school exam configurations and answer keys."
+    },
+    "/schools/{schoolId}/scanResults/{resultId}": {
+      "schema": { "$ref": "#/entities/ScanResultDoc" },
+      "description": "Shared school OMR scan gradebook results."
+    },
+    "/schools/{schoolId}/sheetLinks/{linkId}": {
+      "schema": { "$ref": "#/entities/SheetLinkDoc" },
+      "description": "Shared school linked Google Sheets spreadsheets."
+    },
+    "/workspaces/{userId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMeta" },
+      "description": "User-owned SmartOMR personal workspace settings."
+    },
+    "/workspaces/{userId}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentDoc" },
+      "description": "Master student NISN records scoped to workspace owner."
+    },
+    "/workspaces/{userId}/teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/TeacherDoc" },
+      "description": "Teacher profiles scoped to workspace owner."
+    },
+    "/workspaces/{userId}/exams/{examId}": {
+      "schema": { "$ref": "#/entities/ExamDoc" },
+      "description": "Exam configurations and answer keys scoped to workspace owner."
+    },
+    "/workspaces/{userId}/scanResults/{resultId}": {
+      "schema": { "$ref": "#/entities/ScanResultDoc" },
+      "description": "OMR scan gradebook results scoped to workspace owner."
+    },
+    "/workspaces/{userId}/sheetLinks/{linkId}": {
+      "schema": { "$ref": "#/entities/SheetLinkDoc" },
+      "description": "Linked Google Sheets spreadsheets scoped to workspace owner."
+    }
+  }
+}

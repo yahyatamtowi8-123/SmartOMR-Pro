@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { ImageUp, Moon, Sparkles, Sun, Trash2, Type } from 'lucide-react';
+import { Check, ImageUp, Moon, Palette, Sparkles, Sun, Trash2, Type } from 'lucide-react';
 import {
   AppFontOption,
   AppearanceSettings,
@@ -9,6 +9,7 @@ import {
 import {
   ANIMATION_OPTIONS,
   BACKGROUND_PRESETS,
+  COLOR_PALETTES,
   FONT_OPTIONS,
   resizeImageFileToDataUrl,
 } from '../utils/appearanceHelpers';
@@ -24,6 +25,9 @@ export const AppearanceSettingsFields: React.FC<AppearanceSettingsFieldsProps> =
 }) => {
   const bgFileRef = useRef<HTMLInputElement | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const isDark = appearance.themeMode === 'dark';
+  const activePaletteId = appearance.colorPalette ?? 'emerald';
 
   const handleUploadBg = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setUploadError(null);
@@ -48,23 +52,23 @@ export const AppearanceSettingsFields: React.FC<AppearanceSettingsFieldsProps> =
   };
 
   return (
-    <div className="space-y-5">
-      {/* 1. Tema Aplikasi */}
+    <div className="space-y-4 sm:space-y-5">
+      {/* 1. Mode Terang / Gelap */}
       <div>
         <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-          Tema Aplikasi
+          Mode Pencahayaan
         </span>
         <div
           role="group"
-          aria-label="Pilih tema aplikasi"
+          aria-label="Pilih mode pencahayaan tema"
           className="mt-2 grid grid-cols-2 gap-2"
         >
           <button
             type="button"
             onClick={() => onChange({ ...appearance, themeMode: 'light' })}
-            className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-semibold transition-colors ${
+            className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
               appearance.themeMode === 'light'
-                ? 'border-emerald-600 bg-emerald-700 text-white'
+                ? 'border-transparent bg-[var(--app-accent)] text-white'
                 : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
             }`}
           >
@@ -74,9 +78,9 @@ export const AppearanceSettingsFields: React.FC<AppearanceSettingsFieldsProps> =
           <button
             type="button"
             onClick={() => onChange({ ...appearance, themeMode: 'dark' })}
-            className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-semibold transition-colors ${
+            className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
               appearance.themeMode === 'dark'
-                ? 'border-indigo-500 bg-indigo-600 text-white'
+                ? 'border-transparent bg-[var(--app-accent)] text-white'
                 : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
             }`}
           >
@@ -86,7 +90,55 @@ export const AppearanceSettingsFields: React.FC<AppearanceSettingsFieldsProps> =
         </div>
       </div>
 
-      {/* 2. Font Aplikasi */}
+      {/* 2. Variasi Warna Tema (untuk Mode Terang & Gelap) */}
+      <div>
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+          <Palette className="h-3.5 w-3.5" />
+          Variasi Warna ({isDark ? 'Mode Gelap' : 'Mode Terang'})
+        </span>
+        <div
+          role="group"
+          aria-label="Pilih variasi warna tema"
+          className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3"
+        >
+          {COLOR_PALETTES.map((palette) => {
+            const selected = activePaletteId === palette.id;
+            const swatch = isDark ? palette.swatchDark : palette.swatchLight;
+            const surfacePreview = isDark ? palette.dark.surface : palette.light.bg;
+            return (
+              <button
+                key={palette.id}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => onChange({ ...appearance, colorPalette: palette.id })}
+                className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-2 text-left transition-colors ${
+                  selected
+                    ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-slate-900 dark:text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-black/10"
+                    style={{ backgroundColor: surfacePreview }}
+                  >
+                    <span
+                      className="h-3 w-3 rounded-sm"
+                      style={{ backgroundColor: swatch }}
+                    />
+                  </span>
+                  <span className="truncate text-xs font-semibold">{palette.label}</span>
+                </span>
+                {selected && (
+                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--app-accent-text)]" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 3. Font Aplikasi */}
       <div>
         <label
           htmlFor="app-font-select"
@@ -101,7 +153,7 @@ export const AppearanceSettingsFields: React.FC<AppearanceSettingsFieldsProps> =
           onChange={(e) =>
             onChange({ ...appearance, fontFamily: e.target.value as AppFontOption })
           }
-          className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
         >
           {FONT_OPTIONS.map((f) => (
             <option key={f.id} value={f.id}>
@@ -111,7 +163,7 @@ export const AppearanceSettingsFields: React.FC<AppearanceSettingsFieldsProps> =
         </select>
       </div>
 
-      {/* 3. Gambar Latar Belakang */}
+      {/* 4. Gambar Latar Belakang */}
       <div>
         <label
           htmlFor="app-bg-select"
@@ -129,7 +181,7 @@ export const AppearanceSettingsFields: React.FC<AppearanceSettingsFieldsProps> =
                 backgroundImageMode: e.target.value as BackgroundImageOption,
               })
             }
-            className="w-full flex-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            className="w-full flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           >
             {BACKGROUND_PRESETS.map((bg) => (
               <option key={bg.id} value={bg.id}>
@@ -142,7 +194,7 @@ export const AppearanceSettingsFields: React.FC<AppearanceSettingsFieldsProps> =
             <button
               type="button"
               onClick={() => bgFileRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap sm:flex-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <ImageUp className="h-3.5 w-3.5" />
               Unggah Gambar
@@ -196,13 +248,13 @@ export const AppearanceSettingsFields: React.FC<AppearanceSettingsFieldsProps> =
               onChange={(e) =>
                 onChange({ ...appearance, backgroundOpacity: Number(e.target.value) })
               }
-              className="mt-1 w-full accent-emerald-700"
+              className="mt-1 w-full accent-[var(--app-accent)]"
             />
           </div>
         )}
       </div>
 
-      {/* 4. Animasi Latar Belakang */}
+      {/* 5. Animasi Latar Belakang */}
       <div>
         <label
           htmlFor="app-anim-select"
@@ -220,7 +272,7 @@ export const AppearanceSettingsFields: React.FC<AppearanceSettingsFieldsProps> =
               backgroundAnimation: e.target.value as BackgroundAnimationOption,
             })
           }
-          className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
         >
           {ANIMATION_OPTIONS.map((opt) => (
             <option key={opt.id} value={opt.id}>

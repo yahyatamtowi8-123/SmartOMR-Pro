@@ -26,13 +26,13 @@ export const AppearanceSettingsModal: React.FC<AppearanceSettingsModalProps> = (
       aria-modal="true"
       aria-labelledby="appearance-modal-title"
     >
-      <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-4 dark:border-slate-800">
+      <div className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3 sm:pb-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
-            <Palette className="h-5 w-5 text-emerald-600" />
+            <Palette className="h-5 w-5 text-[var(--app-accent-text)]" />
             <h2
               id="appearance-modal-title"
-              className="font-display text-lg font-bold text-slate-900 dark:text-white"
+              className="font-display text-base font-bold text-slate-900 sm:text-lg dark:text-white"
             >
               Pengaturan Tampilan Aplikasi
             </h2>
@@ -47,11 +47,11 @@ export const AppearanceSettingsModal: React.FC<AppearanceSettingsModalProps> = (
           </button>
         </div>
 
-        <div className="mt-5">
+        <div className="mt-4 sm:mt-5">
           <AppearanceSettingsFields appearance={appearance} onChange={onChange} />
         </div>
 
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
           <button
             type="button"
             onClick={() => onChange({ ...DEFAULT_APPEARANCE })}
@@ -63,7 +63,7 @@ export const AppearanceSettingsModal: React.FC<AppearanceSettingsModalProps> = (
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+            className="rounded-lg bg-[var(--app-accent)] px-5 py-2 text-xs font-semibold text-white hover:bg-[var(--app-accent-hover)]"
           >
             Selesai
           </button>

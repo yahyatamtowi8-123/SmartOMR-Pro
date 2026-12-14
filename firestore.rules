@@ -1,0 +1,599 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(email) {
+      return email is string && email.size() >= 3 && email.size() <= 200 && email.matches('^[^/\\s]+@[^/\\s]+\\.[^/\\s]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'yahyatamtowi8@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isSchoolMember(schoolId) {
+      return isAdmin() || (
+        isVerified() &&
+        request.auth.token.email is string &&
+        exists(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.token.email))
+      );
+    }
+
+    function isSchoolMasterMember(schoolId) {
+      return isSchoolMember(schoolId) &&
+        exists(/databases/$(database)/documents/schools/$(schoolId));
+    }
+
+    function isWorkspaceMasterOwner(userId) {
+      return isOwner(userId) &&
+        exists(/databases/$(database)/documents/workspaces/$(userId)) &&
+        get(/databases/$(database)/documents/workspaces/$(userId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(arr, maxItems, maxItemLen) {
+      return arr is list &&
+        arr.size() <= maxItems &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() <= maxItemLen));
+    }
+
+    function isBoundedIntList(arr, maxItems) {
+      return arr is list &&
+        arr.size() <= maxItems &&
+        (arr.size() == 0 || (arr[0] is int || arr[0] is float));
+    }
+
+    function isValidAppearance(app) {
+      return app is map &&
+        app.keys().hasAll(['themeMode', 'fontFamily', 'backgroundImageMode', 'backgroundOpacity', 'backgroundAnimation']) &&
+        app.keys().hasOnly(['themeMode', 'colorPalette', 'fontFamily', 'backgroundImageMode', 'backgroundOpacity', 'backgroundAnimation']) &&
+        (app.themeMode == 'light' || app.themeMode == 'dark') &&
+        (!('colorPalette' in app) || app.colorPalette in ['emerald', 'indigo', 'ocean', 'plum', 'rose', 'amber']) &&
+        (app.fontFamily == 'jakarta' || app.fontFamily == 'poppins' || app.fontFamily == 'nunito' || app.fontFamily == 'ibm_plex') &&
+        isStringBounded(app.backgroundImageMode, 1, 32) &&
+        (app.backgroundOpacity is int || app.backgroundOpacity is float) &&
+        app.backgroundOpacity >= 5 && app.backgroundOpacity <= 80 &&
+        isStringBounded(app.backgroundAnimation, 1, 32);
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isStringBounded(data.email, 3, 200) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSchoolMember(data, expectedSchoolId) {
+      return data.keys().hasAll(['schoolId', 'email', 'role', 'fullName', 'addedByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['schoolId', 'email', 'role', 'fullName', 'addedByUid', 'createdAt', 'updatedAt']) &&
+        data.schoolId == expectedSchoolId &&
+        isValidId(data.schoolId) &&
+        isValidEmailKey(data.email) &&
+        (data.role == 'admin' || data.role == 'guru') &&
+        isStringBounded(data.fullName, 1, 160) &&
+        isValidId(data.addedByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data, expectedOwnerUid) {
+      return data.keys().hasAll([
+          'ownerUid', 'schoolName', 'academicYear', 'semester',
+          'defaultKkm', 'defaultOmrSensitivity', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'schoolId', 'schoolName', 'departmentName', 'schoolAddress',
+          'academicYear', 'semester', 'principalName', 'principalNip',
+          'defaultKkm', 'defaultOmrSensitivity', 'appearance', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid == expectedOwnerUid &&
+        isValidId(data.ownerUid) &&
+        (!('schoolId' in data) || isValidId(data.schoolId)) &&
+        isStringBounded(data.schoolName, 1, 160) &&
+        (!('departmentName' in data) || isStringBounded(data.departmentName, 0, 160)) &&
+        (!('schoolAddress' in data) || isStringBounded(data.schoolAddress, 0, 240)) &&
+        isStringBounded(data.academicYear, 1, 40) &&
+        (data.semester == 'Ganjil' || data.semester == 'Genap') &&
+        (!('principalName' in data) || isStringBounded(data.principalName, 0, 120)) &&
+        (!('principalNip' in data) || isStringBounded(data.principalNip, 0, 40)) &&
+        (data.defaultKkm is int || data.defaultKkm is float) &&
+        data.defaultKkm >= 0 && data.defaultKkm <= 100 &&
+        (data.defaultOmrSensitivity is int || data.defaultOmrSensitivity is float) &&
+        data.defaultOmrSensitivity >= 0.1 && data.defaultOmrSensitivity <= 0.8 &&
+        (!('appearance' in data) || isValidAppearance(data.appearance)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data, expectedOwnerUid) {
+      return data.keys().hasAll(['ownerUid', 'nisn', 'name', 'className', 'gender', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'schoolId', 'nisn', 'name', 'className', 'gender', 'createdAt', 'updatedAt']) &&
+        data.ownerUid == expectedOwnerUid &&
+        isValidId(data.ownerUid) &&
+        (!('schoolId' in data) || isValidId(data.schoolId)) &&
+        isStringBounded(data.nisn, 10, 10) &&
+        data.nisn.matches('^[0-9]{10}$') &&
+        isStringBounded(data.name, 1, 160) &&
+        isStringBounded(data.className, 1, 40) &&
+        (data.gender == 'L' || data.gender == 'P') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTeacher(data, expectedOwnerUid) {
+      return data.keys().hasAll([
+          'ownerUid', 'username', 'role', 'fullName', 'nip',
+          'subjects', 'classes', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'schoolId', 'username', 'role', 'fullName', 'nip', 'googleEmail',
+          'subjects', 'classes', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid == expectedOwnerUid &&
+        isValidId(data.ownerUid) &&
+        (!('schoolId' in data) || isValidId(data.schoolId)) &&
+        isStringBounded(data.username, 1, 80) &&
+        (data.role == 'admin' || data.role == 'guru') &&
+        isStringBounded(data.fullName, 1, 160) &&
+        isStringBounded(data.nip, 0, 40) &&
+        (!('googleEmail' in data) || isStringBounded(data.googleEmail, 0, 200)) &&
+        isBoundedStringList(data.subjects, 30, 80) &&
+        isBoundedStringList(data.classes, 40, 40) &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExam(data, expectedOwnerUid) {
+      return data.keys().hasAll([
+          'ownerUid', 'teacherId', 'name', 'subject', 'targetClasses',
+          'examDate', 'kkm', 'questionCount', 'choiceCount', 'packageMode',
+          'scoring', 'answerKeys', 'bonusQuestions', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'schoolId', 'teacherId', 'teacherName', 'teacherNip', 'name', 'subject', 'targetClasses',
+          'examDate', 'kkm', 'questionCount', 'choiceCount', 'paperSize', 'packageMode',
+          'scoring', 'answerKeys', 'bonusQuestions', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid == expectedOwnerUid &&
+        isValidId(data.ownerUid) &&
+        (!('schoolId' in data) || isValidId(data.schoolId)) &&
+        isStringBounded(data.teacherId, 1, 128) &&
+        (!('teacherName' in data) || isStringBounded(data.teacherName, 0, 160)) &&
+        (!('teacherNip' in data) || isStringBounded(data.teacherNip, 0, 40)) &&
+        isStringBounded(data.name, 1, 160) &&
+        isStringBounded(data.subject, 1, 100) &&
+        isBoundedStringList(data.targetClasses, 40, 40) &&
+        isStringBounded(data.examDate, 0, 32) &&
+        (data.kkm is int || data.kkm is float) &&
+        data.kkm >= 0 && data.kkm <= 100 &&
+        (data.questionCount is int || data.questionCount is float) &&
+        data.questionCount >= 20 && data.questionCount <= 50 &&
+        (data.choiceCount is int || data.choiceCount is float) &&
+        (data.choiceCount == 4 || data.choiceCount == 5) &&
+        (!('paperSize' in data) || data.paperSize == 'a4' || data.paperSize == 'half_a4') &&
+        (data.packageMode == 'single' || data.packageMode == 'multi') &&
+        data.scoring is map &&
+        data.scoring.keys().hasAll(['mode', 'correctPoints', 'wrongPoints', 'blankPoints']) &&
+        data.scoring.keys().hasOnly(['mode', 'correctPoints', 'wrongPoints', 'blankPoints']) &&
+        (data.scoring.mode == 'scale100' || data.scoring.mode == 'custom') &&
+        (data.scoring.correctPoints is int || data.scoring.correctPoints is float) &&
+        (data.scoring.wrongPoints is int || data.scoring.wrongPoints is float) &&
+        (data.scoring.blankPoints is int || data.scoring.blankPoints is float) &&
+        data.answerKeys is map &&
+        data.answerKeys.keys().hasOnly(['A', 'B', 'C']) &&
+        (!('A' in data.answerKeys) || isBoundedStringList(data.answerKeys.A, 50, 10)) &&
+        (!('B' in data.answerKeys) || isBoundedStringList(data.answerKeys.B, 50, 10)) &&
+        (!('C' in data.answerKeys) || isBoundedStringList(data.answerKeys.C, 50, 10)) &&
+        isBoundedIntList(data.bonusQuestions, 50) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidScanResult(data, expectedOwnerUid) {
+      return data.keys().hasAll([
+          'ownerUid', 'examId', 'teacherId', 'nisn', 'studentName', 'className',
+          'packageCode', 'answers', 'correctCount', 'wrongCount', 'blankCount',
+          'doubleCount', 'finalScore', 'passed', 'confidence', 'manuallyCorrected',
+          'scannedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'schoolId', 'examId', 'teacherId', 'nisn', 'studentId', 'studentName', 'className',
+          'packageCode', 'answers', 'correctCount', 'wrongCount', 'blankCount',
+          'doubleCount', 'finalScore', 'passed', 'confidence', 'manuallyCorrected',
+          'scannedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid == expectedOwnerUid &&
+        isValidId(data.ownerUid) &&
+        (!('schoolId' in data) || isValidId(data.schoolId)) &&
+        isValidId(data.examId) &&
+        isStringBounded(data.teacherId, 1, 128) &&
+        isStringBounded(data.nisn, 1, 20) &&
+        (!('studentId' in data) || data.studentId == null || isStringBounded(data.studentId, 1, 128)) &&
+        isStringBounded(data.studentName, 1, 160) &&
+        isStringBounded(data.className, 0, 40) &&
+        (data.packageCode == 'A' || data.packageCode == 'B' || data.packageCode == 'C') &&
+        isBoundedStringList(data.answers, 50, 10) &&
+        (data.correctCount is int || data.correctCount is float) &&
+        (data.wrongCount is int || data.wrongCount is float) &&
+        (data.blankCount is int || data.blankCount is float) &&
+        (data.doubleCount is int || data.doubleCount is float) &&
+        (data.finalScore is int || data.finalScore is float) &&
+        data.passed is bool &&
+        (data.confidence is int || data.confidence is float) &&
+        data.manuallyCorrected is bool &&
+        isStringBounded(data.scannedAt, 1, 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSheetLink(data, expectedOwnerUid) {
+      return data.keys().hasAll(['ownerUid', 'spreadsheetId', 'title', 'kind', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'schoolId', 'spreadsheetId', 'spreadsheetUrl', 'title', 'sheetTitle', 'kind', 'examId', 'createdAt', 'updatedAt']) &&
+        data.ownerUid == expectedOwnerUid &&
+        isValidId(data.ownerUid) &&
+        (!('schoolId' in data) || isValidId(data.schoolId)) &&
+        isStringBounded(data.spreadsheetId, 1, 160) &&
+        (!('spreadsheetUrl' in data) || isStringBounded(data.spreadsheetUrl, 0, 400)) &&
+        isStringBounded(data.title, 1, 200) &&
+        (!('sheetTitle' in data) || isStringBounded(data.sheetTitle, 0, 120)) &&
+        (data.kind == 'students' || data.kind == 'results') &&
+        (!('examId' in data) || isStringBounded(data.examId, 0, 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Match Blocks
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid) && isAdmin() && isValidAdminMarker(incoming()) && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    // Shared School Workspace (real-time multi-device school sync for Admin & verified invited teachers)
+    match /schools/{schoolId} {
+      allow get: if isValidId(schoolId) && isSchoolMember(schoolId);
+      allow list: if isValidId(schoolId) && isVerified() && resource.data.schoolId == schoolId && isSchoolMember(schoolId);
+      allow create: if isValidId(schoolId) &&
+        isAdmin() &&
+        isValidWorkspace(incoming(), request.auth.uid) &&
+        incoming().schoolId == schoolId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(schoolId) &&
+        isSchoolMember(schoolId) &&
+        isValidWorkspace(incoming(), existing().ownerUid) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().schoolId == existing().schoolId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['appearance', 'updatedAt'])
+        );
+      allow delete: if isValidId(schoolId) && isAdmin();
+
+      match /members/{memberEmail} {
+        allow get: if isValidId(schoolId) && isValidEmailKey(memberEmail) && (isAdmin() || (isVerified() && request.auth.token.email == memberEmail));
+        allow list: if isValidId(schoolId) && isAdmin() && resource.data.schoolId == schoolId;
+        allow create: if isValidId(schoolId) && isValidEmailKey(memberEmail) &&
+          isAdmin() &&
+          isValidSchoolMember(incoming(), schoolId) &&
+          incoming().email == memberEmail &&
+          incoming().addedByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isSchoolMasterMember(schoolId);
+        allow update: if isValidId(schoolId) && isValidEmailKey(memberEmail) &&
+          isAdmin() &&
+          isValidSchoolMember(incoming(), schoolId) &&
+          incoming().email == existing().email &&
+          incoming().schoolId == existing().schoolId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'fullName', 'updatedAt']);
+        allow delete: if isValidId(schoolId) && isValidEmailKey(memberEmail) && isAdmin();
+      }
+
+      match /students/{studentId} {
+        allow get: if isValidId(schoolId) && isValidId(studentId) && isSchoolMember(schoolId);
+        allow list: if isValidId(schoolId) && isVerified() && resource.data.schoolId == schoolId && isSchoolMember(schoolId);
+        allow create: if isValidId(schoolId) && isValidId(studentId) &&
+          isSchoolMasterMember(schoolId) &&
+          isValidStudent(incoming(), request.auth.uid) &&
+          incoming().schoolId == schoolId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(schoolId) && isValidId(studentId) &&
+          isSchoolMasterMember(schoolId) &&
+          isValidStudent(incoming(), existing().ownerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().schoolId == existing().schoolId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['nisn', 'name', 'className', 'gender', 'updatedAt']);
+        allow delete: if isValidId(schoolId) && isValidId(studentId) && isSchoolMasterMember(schoolId);
+      }
+
+      match /teachers/{teacherId} {
+        allow get: if isValidId(schoolId) && isValidId(teacherId) && isSchoolMember(schoolId);
+        allow list: if isValidId(schoolId) && isVerified() && resource.data.schoolId == schoolId && isSchoolMember(schoolId);
+        allow create: if isValidId(schoolId) && isValidId(teacherId) &&
+          isAdmin() &&
+          isSchoolMasterMember(schoolId) &&
+          isValidTeacher(incoming(), request.auth.uid) &&
+          incoming().schoolId == schoolId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(schoolId) && isValidId(teacherId) &&
+          isAdmin() &&
+          isSchoolMasterMember(schoolId) &&
+          isValidTeacher(incoming(), existing().ownerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().schoolId == existing().schoolId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'username', 'role', 'fullName', 'nip', 'googleEmail', 'subjects', 'classes', 'isActive', 'updatedAt'
+          ]);
+        allow delete: if isValidId(schoolId) && isValidId(teacherId) && isAdmin() && isSchoolMasterMember(schoolId);
+      }
+
+      match /exams/{examId} {
+        allow get: if isValidId(schoolId) && isValidId(examId) && isSchoolMember(schoolId);
+        allow list: if isValidId(schoolId) && isVerified() && resource.data.schoolId == schoolId && isSchoolMember(schoolId);
+        allow create: if isValidId(schoolId) && isValidId(examId) &&
+          isSchoolMasterMember(schoolId) &&
+          isValidExam(incoming(), request.auth.uid) &&
+          incoming().schoolId == schoolId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(schoolId) && isValidId(examId) &&
+          isSchoolMasterMember(schoolId) &&
+          isValidExam(incoming(), existing().ownerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().schoolId == existing().schoolId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'teacherName', 'teacherNip', 'name', 'subject', 'targetClasses',
+            'examDate', 'kkm', 'questionCount', 'choiceCount', 'paperSize',
+            'packageMode', 'scoring', 'answerKeys', 'bonusQuestions', 'updatedAt'
+          ]);
+        allow delete: if isValidId(schoolId) && isValidId(examId) && isSchoolMasterMember(schoolId);
+      }
+
+      match /scanResults/{resultId} {
+        allow get: if isValidId(schoolId) && isValidId(resultId) && isSchoolMember(schoolId);
+        allow list: if isValidId(schoolId) && isVerified() && resource.data.schoolId == schoolId && isSchoolMember(schoolId);
+        allow create: if isValidId(schoolId) && isValidId(resultId) &&
+          isSchoolMasterMember(schoolId) &&
+          isValidScanResult(incoming(), request.auth.uid) &&
+          incoming().schoolId == schoolId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/schools/$(schoolId)/exams/$(incoming().examId));
+        allow update: if isValidId(schoolId) && isValidId(resultId) &&
+          isSchoolMasterMember(schoolId) &&
+          isValidScanResult(incoming(), existing().ownerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().schoolId == existing().schoolId &&
+          incoming().examId == existing().examId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'nisn', 'studentId', 'studentName', 'className', 'packageCode',
+            'answers', 'correctCount', 'wrongCount', 'blankCount', 'doubleCount',
+            'finalScore', 'passed', 'confidence', 'manuallyCorrected', 'scannedAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(schoolId) && isValidId(resultId) && isSchoolMasterMember(schoolId);
+      }
+
+      match /sheetLinks/{linkId} {
+        allow get: if isValidId(schoolId) && isValidId(linkId) && isSchoolMember(schoolId);
+        allow list: if isValidId(schoolId) && isVerified() && resource.data.schoolId == schoolId && isSchoolMember(schoolId);
+        allow create: if isValidId(schoolId) && isValidId(linkId) &&
+          isSchoolMasterMember(schoolId) &&
+          isValidSheetLink(incoming(), request.auth.uid) &&
+          incoming().schoolId == schoolId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(schoolId) && isValidId(linkId) &&
+          isSchoolMasterMember(schoolId) &&
+          isValidSheetLink(incoming(), existing().ownerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().schoolId == existing().schoolId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'spreadsheetUrl', 'title', 'sheetTitle', 'kind', 'examId', 'updatedAt'
+          ]);
+        allow delete: if isValidId(schoolId) && isValidId(linkId) && isSchoolMasterMember(schoolId);
+      }
+    }
+
+    // Personal User Workspaces
+    match /workspaces/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidWorkspace(incoming(), request.auth.uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isVerified() &&
+        isValidWorkspace(incoming(), existing().ownerUid) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'schoolName', 'departmentName', 'schoolAddress', 'academicYear',
+            'semester', 'principalName', 'principalNip', 'defaultKkm',
+            'defaultOmrSensitivity', 'appearance', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /students/{studentId} {
+        allow get: if isValidId(userId) && isValidId(studentId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(studentId) &&
+          isOwner(userId) &&
+          isValidStudent(incoming(), request.auth.uid) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMasterOwner(userId);
+        allow update: if isValidId(userId) && isValidId(studentId) &&
+          isVerified() &&
+          isValidStudent(incoming(), existing().ownerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (isWorkspaceMasterOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nisn', 'name', 'className', 'gender', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(studentId) && (isWorkspaceMasterOwner(userId) || isAdmin());
+      }
+
+      match /teachers/{teacherId} {
+        allow get: if isValidId(userId) && isValidId(teacherId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(teacherId) &&
+          isOwner(userId) &&
+          isValidTeacher(incoming(), request.auth.uid) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMasterOwner(userId);
+        allow update: if isValidId(userId) && isValidId(teacherId) &&
+          isVerified() &&
+          isValidTeacher(incoming(), existing().ownerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (isWorkspaceMasterOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'username', 'role', 'fullName', 'nip', 'googleEmail', 'subjects', 'classes', 'isActive', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(teacherId) && (isWorkspaceMasterOwner(userId) || isAdmin());
+      }
+
+      match /exams/{examId} {
+        allow get: if isValidId(userId) && isValidId(examId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(examId) &&
+          isOwner(userId) &&
+          isValidExam(incoming(), request.auth.uid) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMasterOwner(userId);
+        allow update: if isValidId(userId) && isValidId(examId) &&
+          isVerified() &&
+          isValidExam(incoming(), existing().ownerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (isWorkspaceMasterOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'teacherName', 'teacherNip', 'name', 'subject', 'targetClasses',
+              'examDate', 'kkm', 'questionCount', 'choiceCount', 'paperSize',
+              'packageMode', 'scoring', 'answerKeys', 'bonusQuestions', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(examId) && (isWorkspaceMasterOwner(userId) || isAdmin());
+      }
+
+      match /scanResults/{resultId} {
+        allow get: if isValidId(userId) && isValidId(resultId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(resultId) &&
+          isOwner(userId) &&
+          isValidScanResult(incoming(), request.auth.uid) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMasterOwner(userId) &&
+          existsAfter(/databases/$(database)/documents/workspaces/$(userId)/exams/$(incoming().examId));
+        allow update: if isValidId(userId) && isValidId(resultId) &&
+          isVerified() &&
+          isValidScanResult(incoming(), existing().ownerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().examId == existing().examId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (isWorkspaceMasterOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nisn', 'studentId', 'studentName', 'className', 'packageCode',
+              'answers', 'correctCount', 'wrongCount', 'blankCount', 'doubleCount',
+              'finalScore', 'passed', 'confidence', 'manuallyCorrected', 'scannedAt', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(resultId) && (isWorkspaceMasterOwner(userId) || isAdmin());
+      }
+
+      match /sheetLinks/{linkId} {
+        allow get: if isValidId(userId) && isValidId(linkId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+        allow create: if isValidId(userId) && isValidId(linkId) &&
+          isOwner(userId) &&
+          isValidSheetLink(incoming(), request.auth.uid) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMasterOwner(userId);
+        allow update: if isValidId(userId) && isValidId(linkId) &&
+          isVerified() &&
+          isValidSheetLink(incoming(), existing().ownerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (isWorkspaceMasterOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'spreadsheetUrl', 'title', 'sheetTitle', 'kind', 'examId', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(linkId) && (isWorkspaceMasterOwner(userId) || isAdmin());
+      }
+    }
+  }
+}
