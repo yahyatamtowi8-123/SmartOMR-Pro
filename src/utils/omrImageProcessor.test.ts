@@ -4,6 +4,7 @@ import { createInitialDatabase } from '../data/seedData';
 import { BubbleReadState } from '../types/omr';
 import { buildLjkGeometry } from './ljkLayout';
 import {
+  detectCornerAnchors,
   processCanonicalOrRawRgba,
   renderVirtualLjkToRgba,
 } from './omrImageProcessor';
@@ -173,7 +174,7 @@ test('OMR engine rejects heavy printed empty-bubble letters and detects 2B shadi
   assert.deepEqual(result.answers, targetAnswers);
 });
 
-test('OMR engine compensates for +4px/+3px sheet grid drift and dark desk corners on Half-A4', () => {
+test('OMR engine compensates for +7px/+6px sheet grid drift and dark desk corners on Half-A4', () => {
   const db = createInitialDatabase();
   const exam = {
     ...db.exams[0],
@@ -210,15 +211,15 @@ test('OMR engine compensates for +4px/+3px sheet grid drift and dark desk corner
     }
   }
 
-  // Test with anchors intentionally shifted by (+4px, +3px) to simulate lens warp / printer margin drift
+  // Test with anchors intentionally shifted by (+7px, +6px) to simulate lens warp / curl drift
   const detected = processCanonicalOrRawRgba(rgba, width, height, exam, 0.28).anchors;
   assert.equal(detected.autoDetected, true);
 
   const driftedAnchors = {
-    tl: { x: detected.tl.x + 4, y: detected.tl.y + 3 },
-    tr: { x: detected.tr.x + 4, y: detected.tr.y + 3 },
-    bl: { x: detected.bl.x + 4, y: detected.bl.y + 3 },
-    br: { x: detected.br.x + 4, y: detected.br.y + 3 },
+    tl: { x: detected.tl.x + 7, y: detected.tl.y + 6 },
+    tr: { x: detected.tr.x + 7, y: detected.tr.y + 6 },
+    bl: { x: detected.bl.x + 7, y: detected.bl.y + 6 },
+    br: { x: detected.br.x + 7, y: detected.br.y + 6 },
     autoDetected: true,
   };
 
@@ -227,5 +228,99 @@ test('OMR engine compensates for +4px/+3px sheet grid drift and dark desk corner
   assert.deepEqual(result.answers, targetAnswers);
 });
 
+test('OMR engine detects portrait A4 LJK framed inside 16:9 Desktop webcam on dark wood desk', () => {
+  const db = createInitialDatabase();
+  const exam = { ...db.exams[0], packageMode: 'single' as const, paperSize: 'a4' as const };
+  const targetNisn = '0085129034';
+  const targetAnswers: BubbleReadState[] = [
+    'B', 'A', 'D', 'C', 'E',
+    'A', 'C', 'B', 'D', 'E',
+    'C', 'B', 'A', 'E', 'D',
+    'D', 'E', 'B', 'A', 'C',
+  ];
 
+  const sheet = renderVirtualLjkToRgba({
+    exam,
+    school: db.schoolSettings,
+    nisn: targetNisn,
+    packageCode: 'A',
+    answers: targetAnswers,
+    withPerspectiveTilt: true,
+  });
+
+  // Composite portrait A4 sheet into a 1280x720 16:9 dark wood webcam frame slightly off-center
+  const frameW = 1280;
+  const frameH = 720;
+  const frameRgba = new Uint8ClampedArray(frameW * frameH * 4);
+  for (let i = 0; i < frameRgba.length; i += 4) {
+    frameRgba[i] = 22;
+    frameRgba[i + 1] = 24;
+    frameRgba[i + 2] = 30;
+    frameRgba[i + 3] = 255;
+  }
+
+  const targetH = Math.round(frameH * 0.86); // ~619 px tall inside 720px webcam
+  const targetW = Math.round(targetH * (sheet.width / sheet.height));
+  const offX = Math.round((frameW - targetW) * 0.44);
+  const offY = Math.round((frameH - targetH) * 0.5);
+
+  for (let y = 0; y < targetH; y++) {
+    const sy = Math.min(sheet.height - 1, Math.floor((y / targetH) * sheet.height));
+    for (let x = 0; x < targetW; x++) {
+      const sx = Math.min(sheet.width - 1, Math.floor((x / targetW) * sheet.width));
+      const sIdx = (sy * sheet.width + sx) * 4;
+      const dIdx = ((offY + y) * frameW + (offX + x)) * 4;
+      frameRgba[dIdx] = sheet.rgba[sIdx];
+      frameRgba[dIdx + 1] = sheet.rgba[sIdx + 1];
+      frameRgba[dIdx + 2] = sheet.rgba[sIdx + 2];
+      frameRgba[dIdx + 3] = 255;
+    }
+  }
+
+  const anchors = detectCornerAnchors(frameRgba, frameW, frameH, 'a4');
+  assert.equal(anchors.autoDetected, true);
+
+  const result = processCanonicalOrRawRgba(frameRgba, frameW, frameH, exam, 0.27, anchors);
+  assert.equal(result.success, true);
+  assert.equal(result.nisnString, targetNisn);
+  assert.deepEqual(result.answers, targetAnswers);
+});
+
+test('OMR engine reads realistic classroom-glare 2B pencil graphite shading at standard sensitivity', () => {
+  const db = createInitialDatabase();
+  const exam = { ...db.exams[0], packageMode: 'single' as const, paperSize: 'a4' as const };
+  const targetNisn = '0089441205';
+  const targetAnswers: BubbleReadState[] = [
+    'A', 'B', 'C', 'D', 'E',
+    'E', 'D', 'C', 'B', 'A',
+    'B', 'D', 'A', 'C', 'E',
+    'C', 'A', 'E', 'B', 'D',
+  ];
+
+  const { rgba, width, height } = renderVirtualLjkToRgba({
+    exam,
+    school: db.schoolSettings,
+    nisn: targetNisn,
+    packageCode: 'A',
+    answers: targetAnswers,
+    withPerspectiveTilt: false,
+  });
+
+  // Simulate realistic 2B pencil graphite sheen + slightly dull classroom paper (~190 paper white, ~102 graphite fill)
+  const glareRgba = new Uint8ClampedArray(rgba.length);
+  for (let i = 0; i < rgba.length; i += 4) {
+    const lum = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8;
+    // Map pure black filled circles (lum < 75) to realistic graphite ~102; white paper (~250) to ~190
+    const mapped = lum < 75 ? 98 + Math.round(lum * 0.22) : Math.round(lum * 0.76);
+    glareRgba[i] = mapped;
+    glareRgba[i + 1] = mapped;
+    glareRgba[i + 2] = mapped;
+    glareRgba[i + 3] = 255;
+  }
+
+  const result = processCanonicalOrRawRgba(glareRgba, width, height, exam, 0.27);
+  assert.equal(result.anchors.autoDetected, true);
+  assert.equal(result.nisnString, targetNisn);
+  assert.deepEqual(result.answers, targetAnswers);
+});
 

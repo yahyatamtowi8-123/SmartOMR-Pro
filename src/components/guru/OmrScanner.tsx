@@ -77,9 +77,12 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
 
   const [lowLightBoost, setLowLightBoost] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
+  const [streamVersion, setStreamVersion] = useState(0);
   const [cameraAspect, setCameraAspect] = useState<number>(3 / 4);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [videoDeviceIds, setVideoDeviceIds] = useState<string[]>([]);
+  const [activeDeviceIndex, setActiveDeviceIndex] = useState<number>(0);
 
   const [torchSupported, setTorchSupported] = useState(false);
   const [flashMode, setFlashMode] = useState<FlashMode>('auto');
@@ -89,6 +92,11 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
   const [cornersAligned, setCornersAligned] = useState(false);
   const [stabilityStreak, setStabilityStreak] = useState(0);
   const [isBurstCapturing, setIsBurstCapturing] = useState(false);
+  const [liveAnchorsOverlay, setLiveAnchorsOverlay] = useState<{
+    anchors: DetectedAnchors;
+    width: number;
+    height: number;
+  } | null>(null);
   const [frameQuality, setFrameQuality] = useState<FrameQualityMetrics>({
     sharpnessScore: 0,
     brightnessScore: 70,
@@ -100,6 +108,9 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
   });
 
   const [scanOutput, setScanOutput] = useState<OmrProcessingResult | null>(null);
+  const [manualCornerMode, setManualCornerMode] = useState(false);
+  const [draftAnchors, setDraftAnchors] = useState<DetectedAnchors | null>(null);
+  const [activeDragCorner, setActiveDragCorner] = useState<'tl' | 'tr' | 'bl' | 'br' | null>(null);
   const [editableNisnDigits, setEditableNisnDigits] = useState<string[]>(Array(10).fill('0'));
   const [editablePackage, setEditablePackage] = useState<PackageCode>('A');
   const [editableAnswers, setEditableAnswers] = useState<BubbleReadState[]>([]);
@@ -109,6 +120,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
   const [simIndex, setSimIndex] = useState(0);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cornerSvgRef = useRef<SVGSVGElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const autoCapTimerRef = useRef<number | null>(null);
@@ -147,6 +159,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
     setTorchHardwareActive(false);
     setTorchSupported(false);
     setCornersAligned(false);
+    setLiveAnchorsOverlay(null);
     setStabilityStreak(0);
     setIsBurstCapturing(false);
   }, []);
@@ -157,8 +170,20 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
     };
   }, [stopCamera]);
 
+  useEffect(() => {
+    if (!cameraActive || !streamRef.current || !videoRef.current) return;
+    const vid = videoRef.current;
+    if (vid.srcObject !== streamRef.current) {
+      vid.srcObject = streamRef.current;
+    }
+    void vid.play().catch(() => {});
+  }, [cameraActive, streamVersion]);
+
   const applyProcessingResult = useCallback((res: OmrProcessingResult) => {
     setScanOutput(res);
+    setManualCornerMode(false);
+    setDraftAnchors(res.anchors);
+    setActiveDragCorner(null);
     setEditableNisnDigits(res.nisnDigits);
     setEditablePackage(res.packageCode);
     setEditableAnswers(res.answers);
@@ -207,7 +232,10 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
     torchSupported,
   ]);
 
-  const startCamera = async (requestedFacing: 'environment' | 'user' = facingMode) => {
+  const startCamera = async (
+    requestedFacing: 'environment' | 'user' = facingMode,
+    explicitDeviceId?: string
+  ) => {
     setCameraError(null);
     setProcessingError(null);
     stopCamera();
@@ -223,12 +251,39 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
       return;
     }
 
-    const constraintAttempts: MediaStreamConstraints[] = [
+    const constraintAttempts: MediaStreamConstraints[] = [];
+    if (explicitDeviceId) {
+      constraintAttempts.push(
+        {
+          video: {
+            deviceId: { exact: explicitDeviceId },
+            width: { ideal: 1920 },
+            height: { ideal: 1440 },
+          },
+          audio: false,
+        },
+        {
+          video: {
+            deviceId: { exact: explicitDeviceId },
+          },
+          audio: false,
+        }
+      );
+    }
+    constraintAttempts.push(
       {
         video: {
           facingMode: { ideal: requestedFacing },
           width: { ideal: 1920 },
           height: { ideal: 1440 },
+        },
+        audio: false,
+      },
+      {
+        video: {
+          facingMode: { ideal: requestedFacing },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
         },
         audio: false,
       },
@@ -241,8 +296,8 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
       {
         video: true,
         audio: false,
-      },
-    ];
+      }
+    );
 
     try {
       let stream: MediaStream | null = null;
@@ -255,7 +310,12 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
         } catch (attemptErr) {
           lastErr = attemptErr;
           const name = attemptErr instanceof DOMException ? attemptErr.name : '';
-          if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          if (
+            name === 'NotAllowedError' ||
+            name === 'PermissionDeniedError' ||
+            name === 'NotFoundError' ||
+            name === 'DevicesNotFoundError'
+          ) {
             throw attemptErr;
           }
         }
@@ -267,8 +327,32 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
 
       streamRef.current = stream;
       setCameraActive(true);
+      setStreamVersion((v) => v + 1);
 
       const videoTrack = stream.getVideoTracks()[0];
+      const activeSettings = videoTrack?.getSettings?.();
+      if (activeSettings?.width && activeSettings?.height) {
+        const ratio = Math.max(9 / 16, Math.min(16 / 9, activeSettings.width / activeSettings.height));
+        setCameraAspect(ratio);
+      }
+
+      if (navigator.mediaDevices.enumerateDevices) {
+        void navigator.mediaDevices
+          .enumerateDevices()
+          .then((devices) => {
+            const cams = devices
+              .filter((d) => d.kind === 'videoinput' && d.deviceId)
+              .map((d) => d.deviceId);
+            if (cams.length > 0) {
+              setVideoDeviceIds(cams);
+              const currentId = activeSettings?.deviceId;
+              const matchedIdx = currentId ? cams.indexOf(currentId) : -1;
+              if (matchedIdx >= 0) setActiveDeviceIndex(matchedIdx);
+            }
+          })
+          .catch(() => {});
+      }
+
       const capabilities =
         videoTrack && typeof videoTrack.getCapabilities === 'function'
           ? (videoTrack.getCapabilities() as MediaTrackCapabilities & {
@@ -289,21 +373,6 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
           // Ignore if unsupported
         }
       }
-
-      requestAnimationFrame(() => {
-        const vid = videoRef.current;
-        if (vid) {
-          vid.srcObject = stream;
-          vid.onloadedmetadata = () => {
-            if (vid.videoWidth > 0 && vid.videoHeight > 0) {
-              const ratio = Math.max(9 / 16, Math.min(16 / 9, vid.videoWidth / vid.videoHeight));
-              setCameraAspect(ratio);
-            }
-            void vid.play().catch(() => {});
-          };
-          void vid.play().catch(() => {});
-        }
-      });
     } catch (err) {
       const name = err instanceof DOMException ? err.name : '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
@@ -443,16 +512,17 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
       prevAnchorsRef.current = currAnchors;
 
       setCornersAligned(currAnchors.autoDetected);
+      setLiveAnchorsOverlay({ anchors: currAnchors, width: w, height: h });
       setFrameQuality(quality);
 
       if (quality.anchorsLocked) {
-        streakRef.current = Math.min(3, streakRef.current + 1);
+        streakRef.current = Math.min(2, streakRef.current + 1);
       } else {
         streakRef.current = 0;
       }
       setStabilityStreak(streakRef.current);
 
-      if (autoCapture && streakRef.current >= 3) {
+      if (autoCapture && streakRef.current >= 2) {
         void handleCaptureFromVideo();
       }
     }, 320);
@@ -846,7 +916,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                   stabilityStreak > 0 ? 'text-emerald-400' : 'text-slate-300'
                 }`}
               >
-                {frameQuality.anchorsLocked ? `Terkunci ${stabilityStreak}/3` : 'Tahan...'}
+                {frameQuality.anchorsLocked ? `Terkunci ${stabilityStreak}/2` : 'Tahan...'}
               </span>
             </div>
             <div className="rounded-lg bg-slate-900/90 px-2 py-1.5">
@@ -885,15 +955,64 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
           )}
 
           <div
-            className="relative mx-auto max-h-[540px] w-full max-w-xl overflow-hidden rounded-lg bg-black"
+            className="relative mx-auto max-h-[62dvh] w-full max-w-xl overflow-hidden rounded-lg bg-black sm:max-h-[540px]"
             style={{ aspectRatio: String(cameraAspect) }}
           >
             <video
               ref={videoRef}
+              autoPlay
               playsInline
               muted
+              onLoadedMetadata={(e) => {
+                const vid = e.currentTarget;
+                if (vid.videoWidth > 0 && vid.videoHeight > 0) {
+                  setCameraAspect(Math.max(9 / 16, Math.min(16 / 9, vid.videoWidth / vid.videoHeight)));
+                }
+                void vid.play().catch(() => {});
+              }}
+              onResize={(e) => {
+                const vid = e.currentTarget;
+                if (vid.videoWidth > 0 && vid.videoHeight > 0) {
+                  setCameraAspect(Math.max(9 / 16, Math.min(16 / 9, vid.videoWidth / vid.videoHeight)));
+                }
+              }}
               className="h-full w-full object-contain"
             />
+            {/* Live Tracked 4-Corner Anchor Polygon */}
+            {liveAnchorsOverlay?.anchors.autoDetected && (
+              <svg
+                viewBox={`0 0 ${liveAnchorsOverlay.width} ${liveAnchorsOverlay.height}`}
+                preserveAspectRatio="xMidYMid meet"
+                className="pointer-events-none absolute inset-0 h-full w-full"
+                aria-hidden="true"
+              >
+                <polygon
+                  points={`${liveAnchorsOverlay.anchors.tl.x},${liveAnchorsOverlay.anchors.tl.y} ${liveAnchorsOverlay.anchors.tr.x},${liveAnchorsOverlay.anchors.tr.y} ${liveAnchorsOverlay.anchors.br.x},${liveAnchorsOverlay.anchors.br.y} ${liveAnchorsOverlay.anchors.bl.x},${liveAnchorsOverlay.anchors.bl.y}`}
+                  fill="rgba(16, 185, 129, 0.08)"
+                  stroke={frameQuality.anchorsLocked ? '#10b981' : '#f59e0b'}
+                  strokeWidth={Math.max(2, liveAnchorsOverlay.width * 0.005)}
+                  strokeDasharray={frameQuality.anchorsLocked ? undefined : '8 6'}
+                />
+                {(
+                  [
+                    liveAnchorsOverlay.anchors.tl,
+                    liveAnchorsOverlay.anchors.tr,
+                    liveAnchorsOverlay.anchors.bl,
+                    liveAnchorsOverlay.anchors.br,
+                  ] as const
+                ).map((pt, idx) => (
+                  <circle
+                    key={idx}
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={Math.max(5, liveAnchorsOverlay.width * 0.012)}
+                    fill={frameQuality.anchorsLocked ? '#10b981' : '#f59e0b'}
+                    stroke="#ffffff"
+                    strokeWidth={2}
+                  />
+                ))}
+              </svg>
+            )}
             {/* AR 4-Corner Alignment Frame */}
             <div className="pointer-events-none absolute inset-4">
               <div
@@ -946,7 +1065,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                   {isBurstCapturing
                     ? 'Memilih Bingkai Paling Tajam...'
                     : frameQuality.anchorsLocked
-                      ? `Stabil & Tajam (${stabilityStreak}/3) — Mengunci...`
+                      ? `Stabil & Tajam (${stabilityStreak}/2) — Mengunci...`
                       : cornersAligned
                         ? '4 Sudut Terdeteksi — Tahan Kamera agar Tidak Blur'
                         : 'Sejajarkan 4 kotak hitam LJK ke dalam bingkai'}
@@ -959,9 +1078,17 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
             <button
               type="button"
               onClick={() => {
-                const next = facingMode === 'environment' ? 'user' : 'environment';
-                setFacingMode(next);
-                void startCamera(next);
+                if (videoDeviceIds.length > 1) {
+                  const nextIdx = (activeDeviceIndex + 1) % videoDeviceIds.length;
+                  setActiveDeviceIndex(nextIdx);
+                  const nextFacing = facingMode === 'environment' ? 'user' : 'environment';
+                  setFacingMode(nextFacing);
+                  void startCamera(nextFacing, videoDeviceIds[nextIdx]);
+                } else {
+                  const next = facingMode === 'environment' ? 'user' : 'environment';
+                  setFacingMode(next);
+                  void startCamera(next);
+                }
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200"
             >
@@ -1029,11 +1156,11 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left: Warped LJK + Interactive Color Overlay */}
           <section className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-7">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <h2 className="font-display text-sm font-bold text-slate-900">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+              <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
                 Pratinjau Hasil Lurus &amp; Koreksi Ketuk Langsung
               </h2>
-              <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-slate-600">
+              <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
                 <span className="inline-flex items-center gap-1">
                   <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />
                   Benar
@@ -1046,21 +1173,168 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                   <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
                   Kosong / Ganda
                 </span>
+                {scanOutput.rawImageDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftAnchors(scanOutput.anchors);
+                      setManualCornerMode((prev) => !prev);
+                    }}
+                    className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                      manualCornerMode
+                        ? 'border-[var(--app-accent)] bg-[var(--app-accent)] text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    {manualCornerMode ? 'Batal Atur Sudut' : 'Atur 4 Sudut'}
+                  </button>
+                )}
               </div>
             </div>
 
-            {!scanOutput.anchors.autoDetected && (
+            {!scanOutput.anchors.autoDetected && !manualCornerMode && (
               <div
                 role="alert"
-                className="mb-3 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900"
+                className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900"
               >
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-                <span>
-                  4 kotak hitam di sudut kertas belum terkunci sempurna. Pastikan seluruh tepi LJK masuk ke dalam bingkai dengan cahaya merata, atau ketuk bulatan di bawah bila ada koreksi.
-                </span>
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                  <span>
+                    4 kotak hitam di sudut kertas belum terkunci sempurna. Geser 4 titik sudut secara manual atau foto ulang dengan cahaya merata.
+                  </span>
+                </div>
+                {scanOutput.rawImageDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftAnchors(scanOutput.anchors);
+                      setManualCornerMode(true);
+                    }}
+                    className="shrink-0 rounded-md bg-amber-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-800"
+                  >
+                    Sesuaikan 4 Sudut
+                  </button>
+                )}
               </div>
             )}
 
+            {manualCornerMode && scanOutput.rawImageDataUrl && draftAnchors && scanOutput.sourceWidth && scanOutput.sourceHeight ? (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-900">
+                  Seret 4 titik hijau (<strong className="font-mono">TL, TR, BL, BR</strong>) tepat ke tengah 4 kotak hitam di sudut kertas LJK, lalu klik <strong>Terapkan &amp; Koreksi Ulang</strong>.
+                </div>
+                <div className="relative mx-auto max-w-[580px] overflow-hidden rounded-lg border border-slate-300 bg-slate-900 touch-none">
+                  <svg
+                    ref={cornerSvgRef}
+                    viewBox={`0 0 ${scanOutput.sourceWidth} ${scanOutput.sourceHeight}`}
+                    className="h-auto w-full select-none"
+                    onPointerMove={(e) => {
+                      if (!activeDragCorner || !cornerSvgRef.current) return;
+                      const rect = cornerSvgRef.current.getBoundingClientRect();
+                      const nx = Math.max(
+                        0,
+                        Math.min(
+                          scanOutput.sourceWidth!,
+                          ((e.clientX - rect.left) / Math.max(1, rect.width)) * scanOutput.sourceWidth!
+                        )
+                      );
+                      const ny = Math.max(
+                        0,
+                        Math.min(
+                          scanOutput.sourceHeight!,
+                          ((e.clientY - rect.top) / Math.max(1, rect.height)) * scanOutput.sourceHeight!
+                        )
+                      );
+                      setDraftAnchors((prev) =>
+                        prev ? { ...prev, [activeDragCorner]: { x: nx, y: ny }, autoDetected: true } : prev
+                      );
+                    }}
+                    onPointerUp={() => setActiveDragCorner(null)}
+                    onPointerLeave={() => setActiveDragCorner(null)}
+                  >
+                    <image
+                      href={scanOutput.rawImageDataUrl}
+                      width={scanOutput.sourceWidth}
+                      height={scanOutput.sourceHeight}
+                    />
+                    <polygon
+                      points={`${draftAnchors.tl.x},${draftAnchors.tl.y} ${draftAnchors.tr.x},${draftAnchors.tr.y} ${draftAnchors.br.x},${draftAnchors.br.y} ${draftAnchors.bl.x},${draftAnchors.bl.y}`}
+                      fill="rgba(16, 185, 129, 0.12)"
+                      stroke="#10b981"
+                      strokeWidth={Math.max(2, scanOutput.sourceWidth * 0.004)}
+                    />
+                    {(['tl', 'tr', 'bl', 'br'] as const).map((cornerKey) => {
+                      const pt = draftAnchors[cornerKey];
+                      const r = Math.max(14, scanOutput.sourceWidth! * 0.022);
+                      return (
+                        <g
+                          key={cornerKey}
+                          onPointerDown={(e) => {
+                            e.currentTarget.setPointerCapture?.(e.pointerId);
+                            setActiveDragCorner(cornerKey);
+                          }}
+                          className="cursor-grab active:cursor-grabbing"
+                        >
+                          <circle
+                            cx={pt.x}
+                            cy={pt.y}
+                            r={r}
+                            fill="rgba(16, 185, 129, 0.35)"
+                            stroke="#10b981"
+                            strokeWidth={3}
+                          />
+                          <circle cx={pt.x} cy={pt.y} r={4} fill="#ffffff" />
+                          <text
+                            x={pt.x}
+                            y={pt.y - r - 6}
+                            textAnchor="middle"
+                            fontSize={Math.max(16, scanOutput.sourceWidth! * 0.022)}
+                            fontWeight="bold"
+                            fill="#10b981"
+                          >
+                            {cornerKey.toUpperCase()}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setManualCornerMode(false)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!scanOutput.rawImageDataUrl || !draftAnchors || !activeExam) return;
+                      const img = new Image();
+                      img.onload = () => {
+                        try {
+                          const res = processImageSourceInBrowser(
+                            img,
+                            activeExam,
+                            sensitivity,
+                            { ...draftAnchors, autoDetected: true },
+                            lowLightBoost
+                          );
+                          applyProcessingResult(res);
+                        } catch {
+                          setProcessingError('Gagal meluruskan sudut manual.');
+                        }
+                      };
+                      img.src = scanOutput.rawImageDataUrl;
+                    }}
+                    className="rounded-lg bg-[var(--app-accent)] px-4 py-1.5 text-xs font-bold text-white hover:bg-[var(--app-accent-hover)]"
+                  >
+                    Terapkan &amp; Koreksi Ulang
+                  </button>
+                </div>
+              </div>
+            ) : (
             <div className="ljk-paper-surface relative mx-auto max-w-[580px] overflow-hidden rounded-lg border border-slate-300 bg-slate-100">
               <svg
                 viewBox={`0 0 ${scanOutput.canonicalWidth} ${scanOutput.canonicalHeight}`}
@@ -1165,6 +1439,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                 })}
               </svg>
             </div>
+            )}
           </section>
 
           {/* Right: Student Match, Score Summary & Quick Editor */}

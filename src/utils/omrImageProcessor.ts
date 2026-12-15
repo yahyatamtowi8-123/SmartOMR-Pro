@@ -51,6 +51,9 @@ export interface OmrProcessingResult {
   paperSize: PaperSizeOption;
   canonicalWidth: number;
   canonicalHeight: number;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  rawImageDataUrl?: string;
   anchors: DetectedAnchors;
   warpedCanvasDataUrl: string;
   nisnDigits: string[]; // length 10 ('0'-'9' or '?')
@@ -179,26 +182,28 @@ function findAnchorInQuadrant(
   qy0: number,
   qx1: number,
   qy1: number,
-  targetCorner: 'tl' | 'tr' | 'bl' | 'br'
+  targetCorner: 'tl' | 'tr' | 'bl' | 'br',
+  scanStep = 2
 ): Point2D | null {
-  const xStart = Math.max(2, Math.floor(qx0 * width));
-  const yStart = Math.max(2, Math.floor(qy0 * height));
-  const xEnd = Math.min(width - 3, Math.floor(qx1 * width));
-  const yEnd = Math.min(height - 3, Math.floor(qy1 * height));
+  const xStart = Math.max(3, Math.floor(qx0 * width));
+  const yStart = Math.max(3, Math.floor(qy0 * height));
+  const xEnd = Math.min(width - 4, Math.floor(qx1 * width));
+  const yEnd = Math.min(height - 4, Math.floor(qy1 * height));
 
   const visited = new Uint8Array(width * height);
   const minDim = Math.min(width, height);
-  const minArea = Math.max(12, Math.floor((minDim * 0.009) ** 2));
-  const maxArea = Math.floor((minDim * 0.095) ** 2);
-  // Window half-size must exceed the largest possible anchor square so interior pixels stay darker than localMean
-  const boxHalf = Math.max(36, Math.round(minDim * 0.085));
+  const minArea = Math.max(9, Math.floor((minDim * 0.0065) ** 2));
+  const maxArea = Math.floor((minDim * 0.11) ** 2);
+  const boxHalf = Math.max(20, Math.round(minDim * 0.048));
+  const dirX = targetCorner === 'tl' || targetCorner === 'bl' ? 1 : -1;
+  const dirY = targetCorner === 'tl' || targetCorner === 'tr' ? 1 : -1;
 
   let bestScore = -Infinity;
   let bestPoint: Point2D | null = null;
 
   const isDarkPixel = (x: number, y: number): boolean => {
     const val = gray[y * width + x];
-    if (val > 195) return false;
+    if (val > 200) return false;
     const localMean = getBoxMean(
       integral,
       width,
@@ -208,11 +213,23 @@ function findAnchorInQuadrant(
       x + boxHalf,
       y + boxHalf
     );
-    return val < localMean - 18;
+    // Inward paper check avoids dark table background adjacent to outer paper edge pulling localMean down
+    const inwardShift = Math.round(boxHalf * 0.8);
+    const inwardMean = getBoxMean(
+      integral,
+      width,
+      height,
+      x + dirX * inwardShift - boxHalf,
+      y + dirY * inwardShift - boxHalf,
+      x + dirX * inwardShift + boxHalf,
+      y + dirY * inwardShift + boxHalf
+    );
+    const refMean = Math.max(localMean, inwardMean * 0.94);
+    return val < refMean - 18;
   };
 
-  for (let y = yStart; y < yEnd; y += 2) {
-    for (let x = xStart; x < xEnd; x += 2) {
+  for (let y = yStart; y < yEnd; y += scanStep) {
+    for (let x = xStart; x < xEnd; x += scanStep) {
       const idx = y * width + x;
       if (visited[idx] || !isDarkPixel(x, y)) continue;
 
@@ -226,7 +243,7 @@ function findAnchorInQuadrant(
       let minY = y;
       let maxY = y;
 
-      while (head < queueX.length && count < maxArea + 240) {
+      while (head < queueX.length && count < maxArea + 260) {
         const cx = queueX[head];
         const cy = queueY[head];
         head++;
@@ -255,32 +272,32 @@ function findAnchorInQuadrant(
       }
 
       if (count < minArea || count > maxArea) continue;
+      // Reject dark desk edges or background clutter touching the image frame border
+      if (minX <= 3 || minY <= 3 || maxX >= width - 4 || maxY >= height - 4) continue;
+
       const bw = maxX - minX + 1;
       const bh = maxY - minY + 1;
       const aspect = bw / Math.max(1, bh);
       const fillDensity = count / (bw * bh);
-      if (aspect < 0.6 || aspect > 1.62 || fillDensity < 0.58) continue;
+      if (aspect < 0.56 || aspect > 1.75 || fillDensity < 0.56) continue;
 
-      // Verify printed square sits surrounded by lighter paper (rejects dark desk corners & shadows)
-      const pad = Math.max(4, Math.round(Math.max(bw, bh) * 0.45));
-      const outerMean = getBoxMean(
-        integral,
-        width,
-        height,
-        minX - pad,
-        minY - pad,
-        maxX + pad,
-        maxY + pad
-      );
+      // Evaluate 4 side paper strips individually so 1 dark desk edge doesn't veto a real paper anchor,
+      // while requiring >= 3 bright sides rejects dark desk corners & shadows cleanly.
+      const pad = Math.max(3, Math.round(Math.max(bw, bh) * 0.42));
       const innerMean = getBoxMean(integral, width, height, minX, minY, maxX + 1, maxY + 1);
-      const outerArea =
-        (Math.min(width, maxX + pad) - Math.max(0, minX - pad)) *
-        (Math.min(height, maxY + pad) - Math.max(0, minY - pad));
-      const innerArea = bw * bh;
-      const ringArea = Math.max(1, outerArea - innerArea);
-      const surroundMean = (outerMean * outerArea - innerMean * innerArea) / ringArea;
+      const sideMeans = [
+        getBoxMean(integral, width, height, minX, minY - pad, maxX + 1, minY),
+        getBoxMean(integral, width, height, minX, maxY + 1, maxX + 1, maxY + 1 + pad),
+        getBoxMean(integral, width, height, minX - pad, minY, minX, maxY + 1),
+        getBoxMean(integral, width, height, maxX + 1, minY, maxX + 1 + pad, maxY + 1),
+      ].sort((a, b) => b - a);
+
+      const brightSideCount = sideMeans.filter((m) => m - innerMean >= 18 && m >= 42).length;
+      if (brightSideCount < 3) continue;
+
+      const surroundMean = (sideMeans[0] + sideMeans[1] + sideMeans[2]) / 3;
       const contrast = surroundMean - innerMean;
-      if (contrast < 20 || surroundMean < 38) continue;
+      if (contrast < 20 || surroundMean < 42) continue;
 
       // Sub-pixel darkness-weighted centroid inside the bounding box
       let wSum = 0;
@@ -290,7 +307,7 @@ function findAnchorInQuadrant(
       for (let py = Math.max(0, minY - 1); py <= Math.min(height - 1, maxY + 1); py++) {
         for (let px = Math.max(0, minX - 1); px <= Math.min(width - 1, maxX + 1); px++) {
           const weight = Math.max(0, refLight - gray[py * width + px]);
-          if (weight > 12) {
+          if (weight > 10) {
             wSum += weight;
             wxSum += px * weight;
             wySum += py * weight;
@@ -308,8 +325,13 @@ function findAnchorInQuadrant(
       if (targetCorner === 'bl') cornerBonus = -centroidX / width + centroidY / height;
       if (targetCorner === 'br') cornerBonus = centroidX / width + centroidY / height;
 
-      const contrastBonus = Math.min(1.5, contrast / 90);
-      const score = fillDensity * 2.2 + contrastBonus + cornerBonus * 0.9 - Math.abs(1 - aspect);
+      const contrastBonus = Math.min(1.8, contrast / 80);
+      const score =
+        fillDensity * 2.3 +
+        contrastBonus +
+        (brightSideCount === 4 ? 0.35 : 0) +
+        cornerBonus * 0.75 -
+        Math.abs(1 - aspect);
       if (score > bestScore) {
         bestScore = score;
         bestPoint = { x: centroidX, y: centroidY };
@@ -331,7 +353,12 @@ function isValidAnchorQuad(
   if (tl.x >= tr.x || bl.x >= br.x || tl.y >= bl.y || tr.y >= br.y) {
     return false;
   }
-  // Shoelace area check: ensure anchors span a realistic portion of the image
+  const topSpan = Math.hypot(tr.x - tl.x, tr.y - tl.y);
+  const leftSpan = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+  if (topSpan < width * 0.14 || leftSpan < height * 0.2) {
+    return false;
+  }
+  // Shoelace area check: ensure anchors span a realistic portion of the image (supports 16:9 desktop webcams)
   const area =
     0.5 *
     Math.abs(
@@ -344,7 +371,7 @@ function isValidAnchorQuad(
         bl.x * tl.y -
         tl.x * bl.y
     );
-  return area >= width * height * 0.12;
+  return area >= width * height * 0.06;
 }
 
 export function detectCornerAnchors(
@@ -356,11 +383,22 @@ export function detectCornerAnchors(
   const gray = toGrayscale(rgba, width, height);
   const integral = buildIntegralImage(gray, width, height);
   const paper = getPaperSpec(paperSize);
+  const step = width <= 680 ? 1 : 2;
 
-  const tl = findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.0, 0.44, 0.38, 'tl');
-  const tr = findAnchorInQuadrant(gray, integral, width, height, 0.56, 0.0, 1.0, 0.38, 'tr');
-  const bl = findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.62, 0.44, 1.0, 'bl');
-  const br = findAnchorInQuadrant(gray, integral, width, height, 0.56, 0.62, 1.0, 1.0, 'br');
+  let tl = findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.0, 0.50, 0.46, 'tl', step);
+  let tr = findAnchorInQuadrant(gray, integral, width, height, 0.50, 0.0, 1.0, 0.46, 'tr', step);
+  let bl = findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.54, 0.50, 1.0, 'bl', step);
+  let br = findAnchorInQuadrant(gray, integral, width, height, 0.50, 0.54, 1.0, 1.0, 'br', step);
+
+  if (tl && tr && bl && br && isValidAnchorQuad(tl, tr, bl, br, width, height)) {
+    return { tl, tr, bl, br, autoDetected: true };
+  }
+
+  // Fallback fine pass with wider horizontal overlap for off-center 16:9 webcam / tilted tablet framing
+  tl = tl ?? findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.0, 0.62, 0.52, 'tl', 1);
+  tr = tr ?? findAnchorInQuadrant(gray, integral, width, height, 0.38, 0.0, 1.0, 0.52, 'tr', 1);
+  bl = bl ?? findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.48, 0.62, 1.0, 'bl', 1);
+  br = br ?? findAnchorInQuadrant(gray, integral, width, height, 0.38, 0.48, 1.0, 1.0, 'br', 1);
 
   if (tl && tr && bl && br && isValidAnchorQuad(tl, tr, bl, br, width, height)) {
     return { tl, tr, bl, br, autoDetected: true };
@@ -508,13 +546,15 @@ function measureBubbleAtCenter(
   const maxY = Math.min(height - 1, Math.ceil(ty + innerRadius));
   const normBase = Math.max(55, paperWhite);
 
-  const noiseFloor = lowLightBoost ? 0.14 : 0.17;
-  const fullBlackDrop = lowLightBoost ? 0.48 : 0.58;
-  const strongThreshold = lowLightBoost ? 0.34 : 0.40;
+  const noiseFloor = lowLightBoost ? 0.13 : 0.15;
+  const fullBlackDrop = lowLightBoost ? 0.43 : 0.50;
+  const strongThreshold = lowLightBoost ? 0.29 : 0.34;
+  const coverageThreshold = lowLightBoost ? 0.23 : 0.27;
   const inkSpan = Math.max(0.15, fullBlackDrop - noiseFloor);
 
   const inkValues: number[] = [];
   let strongPixels = 0;
+  let coveragePixels = 0;
   let inkSum = 0;
 
   for (let y = minY; y <= maxY; y++) {
@@ -530,6 +570,9 @@ function measureBubbleAtCenter(
         if (rel >= strongThreshold) {
           strongPixels++;
         }
+        if (rel >= coverageThreshold) {
+          coveragePixels++;
+        }
       }
     }
   }
@@ -540,9 +583,13 @@ function measureBubbleAtCenter(
   inkValues.sort((a, b) => a - b);
   const medianInk = inkValues[Math.floor(totalPixels * 0.5)] ?? 0;
   const strongFrac = strongPixels / totalPixels;
+  const coverageFrac = coveragePixels / totalPixels;
   const meanInk = inkSum / totalPixels;
 
-  return Math.min(1, strongFrac * 0.35 + meanInk * 0.35 + medianInk * 0.3);
+  return Math.min(
+    1,
+    strongFrac * 0.28 + meanInk * 0.28 + medianInk * 0.24 + coverageFrac * 0.2
+  );
 }
 
 function measureBubbleFillRatio(
@@ -639,9 +686,9 @@ function estimateBlockGridOffset(
   });
 
   const active = scored
-    .filter((item) => item.bestProbe >= 0.34)
+    .filter((item) => item.bestProbe >= 0.26)
     .sort((a, b) => b.bestProbe - a.bestProbe)
-    .slice(0, 16);
+    .slice(0, 18);
 
   if (active.length < 3) {
     return { x: 0, y: 0 };
@@ -668,8 +715,8 @@ function estimateBlockGridOffset(
   let bestDy = 0;
   let bestVal = evalOffset(0, 0);
 
-  for (let dy = -5; dy <= 5; dy += 2) {
-    for (let dx = -5; dx <= 5; dx += 2) {
+  for (let dy = -8; dy <= 8; dy += 2) {
+    for (let dx = -8; dx <= 8; dx += 2) {
       if (dx === 0 && dy === 0) continue;
       const val = evalOffset(dx, dy);
       if (val > bestVal + 0.015) {
@@ -685,7 +732,7 @@ function estimateBlockGridOffset(
   const baseDy = bestDy;
   for (let dy = baseDy - 1; dy <= baseDy + 1; dy++) {
     for (let dx = baseDx - 1; dx <= baseDx + 1; dx++) {
-      if (dx < -5 || dx > 5 || dy < -5 || dy > 5) continue;
+      if (dx < -8 || dx > 8 || dy < -8 || dy > 8) continue;
       const val = evalOffset(dx, dy);
       if (val > bestVal + 0.006) {
         bestVal = val;
@@ -1015,8 +1062,14 @@ export function processImageSourceInBrowser(
     paperSize: core.paperSize,
     canonicalWidth: core.canonicalWidth,
     canonicalHeight: core.canonicalHeight,
-    anchors: core.anchors,
-    warpedCanvasDataUrl: outCanvas.toDataURL('image/jpeg', 0.84),
+    sourceWidth: workW,
+    sourceHeight: workH,
+    rawImageDataUrl: workCanvas.toDataURL('image/jpeg', 0.88),
+    anchors: {
+      ...core.anchors,
+      // Keep anchor coordinates in the same workW x workH coordinate space as rawImageDataUrl
+    },
+    warpedCanvasDataUrl: outCanvas.toDataURL('image/jpeg', 0.88),
     nisnDigits: core.nisnDigits,
     nisnString: core.nisnString,
     nisnFillSamples: core.nisnFillSamples,

@@ -10,8 +10,8 @@ export interface FrameQualityMetrics {
   anchorsLocked: boolean;
 }
 
-export const MIN_SHARPNESS_FOR_LOCK = 24;
-export const MAX_MOTION_FOR_LOCK = 6.5;
+export const MIN_SHARPNESS_FOR_LOCK = 11;
+export const MAX_MOTION_FOR_LOCK = 8.5;
 export const LOW_LIGHT_BRIGHTNESS_THRESHOLD = 38;
 
 /**
