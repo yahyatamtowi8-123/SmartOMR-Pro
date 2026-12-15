@@ -19,6 +19,7 @@ import { SchoolSettingsPanel } from './components/admin/SchoolSettingsPanel';
 import { StudentMaster } from './components/admin/StudentMaster';
 import { TeacherManagement } from './components/admin/TeacherManagement';
 import { AppShell, NavMenuItem } from './components/AppShell';
+import { AuthTransitionOverlay, AuthTransitionState } from './components/AuthTransitionOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExamManager } from './components/guru/ExamManager';
 import { GuruDashboard } from './components/guru/GuruDashboard';
@@ -37,6 +38,7 @@ import {
   deleteStudentsFromHybridCloud,
   deleteTeacherFromHybridCloud,
   fetchHybridCloudData,
+  flushPendingHybridMutations,
   normalizeEmailKey,
   pushAllToHybridCloud,
   saveAppearanceToHybridCloud,
@@ -108,6 +110,8 @@ export default function App() {
   const [syncScope, setSyncScope] = useState<HybridSyncScope | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+  const [authTransition, setAuthTransition] = useState<AuthTransitionState | null>(null);
+  const [logoutBusy, setLogoutBusy] = useState(false);
 
   const dbRef = useRef(db);
   dbRef.current = db;
@@ -117,6 +121,7 @@ export default function App() {
   syncScopeRef.current = syncScope;
   const lastSyncTimeRef = useRef<string | null>(null);
   const appearanceTimerRef = useRef<number | null>(null);
+  const pendingAppearanceRef = useRef<AppearanceSettings | null>(null);
 
   useEffect(() => {
     const unsubscribe = initAuth((user) => {
@@ -167,8 +172,26 @@ export default function App() {
     applyAppearanceToDocument(activeAppearance);
   }, [activeAppearance]);
 
+  const flushPendingAppearanceSync = useCallback(async () => {
+    if (appearanceTimerRef.current) {
+      window.clearTimeout(appearanceTimerRef.current);
+      appearanceTimerRef.current = null;
+    }
+    const pending = pendingAppearanceRef.current;
+    const activeUser = firebaseUserRef.current;
+    if (pending && activeUser) {
+      pendingAppearanceRef.current = null;
+      await saveAppearanceToHybridCloud(
+        activeUser,
+        dbRef.current.schoolSettings,
+        pending
+      ).catch((err) => console.error('Hybrid appearance sync error:', err));
+    }
+  }, []);
+
   const handleUpdateAppearance = useCallback(
     (nextAppearance: AppearanceSettings) => {
+      pendingAppearanceRef.current = nextAppearance;
       updateDatabase((prev) => ({
         ...prev,
         appearance: nextAppearance,
@@ -177,17 +200,11 @@ export default function App() {
         window.clearTimeout(appearanceTimerRef.current);
       }
       appearanceTimerRef.current = window.setTimeout(() => {
-        const activeUser = firebaseUserRef.current;
-        if (activeUser) {
-          void saveAppearanceToHybridCloud(
-            activeUser,
-            dbRef.current.schoolSettings,
-            nextAppearance
-          ).catch((err) => console.error('Hybrid appearance sync error:', err));
-        }
-      }, 900);
+        appearanceTimerRef.current = null;
+        void flushPendingAppearanceSync();
+      }, 700);
     },
-    [updateDatabase]
+    [flushPendingAppearanceSync, updateDatabase]
   );
 
   // Automatic Hybrid real-time sync (Cloud SQL PostgreSQL + Firestore signal) & cross-device login restoration
@@ -243,6 +260,7 @@ export default function App() {
       }
       pullInFlight = true;
       try {
+        await flushPendingHybridMutations(firebaseUser);
         do {
           pendingPull = false;
           const delta = await fetchHybridCloudData(firebaseUser, lastSyncTimeRef.current);
@@ -263,8 +281,10 @@ export default function App() {
         kind: emailLower === BOOTSTRAP_ADMIN_EMAIL ? 'school' : 'workspace',
         isAdmin: emailLower === BOOTSTRAP_ADMIN_EMAIL || firebaseUser.emailVerified === true,
       };
+      const syncStartedAtMs = Date.now();
 
       try {
+        await flushPendingHybridMutations(firebaseUser);
         const initial = await fetchHybridCloudData(firebaseUser);
         if (cancelled) return;
 
@@ -301,6 +321,7 @@ export default function App() {
       if (cancelled) return;
 
       unsubSignal = subscribeToGlobalSyncSignal({
+        initialSyncCompletedAtMs: syncStartedAtMs,
         onRemoteChange: () => {
           void runIncrementalPull();
         },
@@ -312,9 +333,44 @@ export default function App() {
 
     void startHybridSync();
 
+    let lastAutoResyncMs = Date.now();
+    const triggerAutoResync = () => {
+      if (cancelled || document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastAutoResyncMs < 3000) return;
+      lastAutoResyncMs = now;
+      void runIncrementalPull();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        triggerAutoResync();
+      }
+    };
+    const onOnline = () => {
+      lastAutoResyncMs = 0;
+      triggerAutoResync();
+    };
+    const onFocus = () => {
+      triggerAutoResync();
+    };
+
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    const heartbeatId = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+        void runIncrementalPull();
+      }
+    }, 45000);
+
     return () => {
       cancelled = true;
       if (unsubSignal) unsubSignal();
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(heartbeatId);
     };
   }, [authReady, firebaseUser, updateDatabase]);
 
@@ -354,7 +410,18 @@ export default function App() {
     }
   }, [db.users, session, firebaseUser, syncScope]);
 
-  const handleLoginSuccess = (user: UserAccount) => {
+  const handleLoginSuccess = async (user: UserAccount) => {
+    setAuthTransition({
+      mode: 'login',
+      title: `Selamat Datang, ${user.fullName}`,
+      subtitle:
+        user.role === 'admin'
+          ? 'Mempersiapkan Portal Administrator & sinkronisasi sistem...'
+          : 'Mempersiapkan Portal Guru & ruang kerja LJK...',
+    });
+
+    await new Promise((resolve) => window.setTimeout(resolve, 700));
+
     const newSession: AuthSession = {
       userId: user.id,
       username: user.username,
@@ -368,37 +435,49 @@ export default function App() {
     setAdminMenuId('dashboard');
     setGuruMenuId('dashboard');
     setOpenCreateExam(false);
+    setAuthTransition(null);
   };
 
   const handleGoogleLogin = async () => {
     const { user } = await googleSignIn();
-    const emailLower = normalizeEmailKey(user.email);
-    const isBootstrapAdmin = emailLower === BOOTSTRAP_ADMIN_EMAIL;
-    const matchedByGoogle = emailLower
-      ? db.users.find((u) => u.isActive && normalizeEmailKey(u.googleEmail) === emailLower)
-      : undefined;
-    const matchedUser =
-      matchedByGoogle ??
-      db.users.find((u) => u.isActive && (isBootstrapAdmin ? u.role === 'admin' : u.role === 'guru')) ??
-      db.users[0];
+    setAuthTransition({
+      mode: 'login',
+      title: `Masuk sebagai ${user.displayName || user.email || 'Pengguna Google'}`,
+      subtitle: 'Menyelaraskan data otomatis dari Cloud SQL & membuka portal...',
+    });
 
-    if (matchedUser) {
-      const displaySession: AuthSession = {
-        userId: matchedUser.id,
-        username: user.email ?? matchedUser.username,
-        role: isBootstrapAdmin ? 'admin' : matchedUser.role,
-        fullName: user.displayName || matchedUser.fullName,
-        nip: matchedUser.nip,
-        loggedInAt: new Date().toISOString(),
-      };
-      setSession(displaySession);
-      saveSessionSafely(displaySession);
-      setAdminMenuId('dashboard');
-      setGuruMenuId('dashboard');
-      setOpenCreateExam(false);
+    try {
+      await new Promise((resolve) => window.setTimeout(resolve, 450));
+      const emailLower = normalizeEmailKey(user.email);
+      const isBootstrapAdmin = emailLower === BOOTSTRAP_ADMIN_EMAIL;
+      const matchedByGoogle = emailLower
+        ? db.users.find((u) => u.isActive && normalizeEmailKey(u.googleEmail) === emailLower)
+        : undefined;
+      const matchedUser =
+        matchedByGoogle ??
+        db.users.find((u) => u.isActive && (isBootstrapAdmin ? u.role === 'admin' : u.role === 'guru')) ??
+        db.users[0];
+
+      if (matchedUser) {
+        const displaySession: AuthSession = {
+          userId: matchedUser.id,
+          username: user.email ?? matchedUser.username,
+          role: isBootstrapAdmin ? 'admin' : matchedUser.role,
+          fullName: user.displayName || matchedUser.fullName,
+          nip: matchedUser.nip,
+          loggedInAt: new Date().toISOString(),
+        };
+        setSession(displaySession);
+        saveSessionSafely(displaySession);
+        setAdminMenuId('dashboard');
+        setGuruMenuId('dashboard');
+        setOpenCreateExam(false);
+      }
+
+      setFirebaseUser(user);
+    } finally {
+      setAuthTransition(null);
     }
-
-    setFirebaseUser(user);
   };
 
   const handleGoogleConnect = async () => {
@@ -463,11 +542,30 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => {
-    setSession(null);
-    saveSessionSafely(null);
-    setOpenCreateExam(false);
-    void logoutFirebase();
+  const handleLogout = async () => {
+    if (logoutBusy) return;
+    setLogoutBusy(true);
+    setAuthTransition({
+      mode: 'logout',
+      title: 'Keluar dari SmartOMR Pro',
+      subtitle: 'Menyimpan sinkronisasi terakhir & menutup sesi dengan aman...',
+    });
+
+    try {
+      await Promise.all([
+        flushPendingAppearanceSync(),
+        flushPendingHybridMutations(firebaseUserRef.current).catch(() => 0),
+        logoutFirebase().catch(() => undefined),
+        new Promise((resolve) => window.setTimeout(resolve, 700)),
+      ]);
+    } finally {
+      setSession(null);
+      saveSessionSafely(null);
+      setOpenCreateExam(false);
+      lastSyncTimeRef.current = null;
+      setLogoutBusy(false);
+      setAuthTransition(null);
+    }
   };
 
   const handleSafeRecover = async () => {
@@ -859,6 +957,12 @@ export default function App() {
 
   return (
     <ErrorBoundary moduleName="Utama" onSafeRecover={() => void handleSafeRecover()}>
+      <AuthTransitionOverlay
+        transition={authTransition}
+        logoUrl={db.schoolSettings.schoolLogoDataUrl}
+        schoolName={db.schoolSettings.schoolName}
+      />
+
       {showSplash ? (
         <SplashScreen
           logoUrl={db.schoolSettings.schoolLogoDataUrl}
@@ -887,7 +991,8 @@ export default function App() {
           menuItems={ADMIN_MENUS}
           activeMenuId={adminMenuId}
           onSelectMenu={setAdminMenuId}
-          onLogout={handleLogout}
+          onLogout={() => void handleLogout()}
+          logoutBusy={logoutBusy}
           firebaseUser={firebaseUser}
           onGoogleConnect={handleGoogleConnect}
           onCloudPush={handleCloudPush}
@@ -969,7 +1074,8 @@ export default function App() {
             setOpenCreateExam(false);
             setGuruMenuId(menuId);
           }}
-          onLogout={handleLogout}
+          onLogout={() => void handleLogout()}
+          logoutBusy={logoutBusy}
         >
           {storageWarning && (
             <div

@@ -188,7 +188,7 @@ function findAnchorInQuadrant(
 
   const visited = new Uint8Array(width * height);
   const minDim = Math.min(width, height);
-  const minArea = Math.max(16, Math.floor((minDim * 0.011) ** 2));
+  const minArea = Math.max(12, Math.floor((minDim * 0.009) ** 2));
   const maxArea = Math.floor((minDim * 0.095) ** 2);
   // Window half-size must exceed the largest possible anchor square so interior pixels stay darker than localMean
   const boxHalf = Math.max(36, Math.round(minDim * 0.085));
@@ -198,7 +198,7 @@ function findAnchorInQuadrant(
 
   const isDarkPixel = (x: number, y: number): boolean => {
     const val = gray[y * width + x];
-    if (val > 180) return false;
+    if (val > 195) return false;
     const localMean = getBoxMean(
       integral,
       width,
@@ -208,7 +208,7 @@ function findAnchorInQuadrant(
       x + boxHalf,
       y + boxHalf
     );
-    return val < localMean - 20;
+    return val < localMean - 18;
   };
 
   for (let y = yStart; y < yEnd; y += 2) {
@@ -280,7 +280,7 @@ function findAnchorInQuadrant(
       const ringArea = Math.max(1, outerArea - innerArea);
       const surroundMean = (outerMean * outerArea - innerMean * innerArea) / ringArea;
       const contrast = surroundMean - innerMean;
-      if (contrast < 22 || surroundMean < 42) continue;
+      if (contrast < 20 || surroundMean < 38) continue;
 
       // Sub-pixel darkness-weighted centroid inside the bounding box
       let wSum = 0;

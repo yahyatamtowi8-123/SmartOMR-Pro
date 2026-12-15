@@ -223,6 +223,12 @@ async function upsertWorkspace(
   schoolSettings: Record<string, unknown>,
   appearance?: Record<string, unknown>
 ) {
+  const hasLogoField = Object.prototype.hasOwnProperty.call(schoolSettings, 'schoolLogoDataUrl');
+  const logoVal =
+    typeof schoolSettings.schoolLogoDataUrl === 'string'
+      ? schoolSettings.schoolLogoDataUrl.slice(0, 600000)
+      : null;
+
   await client.query(
     `INSERT INTO school_workspaces (
       scope_key, owner_uid, school_id, school_name, department_name, school_address,
@@ -243,12 +249,15 @@ async function upsertWorkspace(
       principal_nip = EXCLUDED.principal_nip,
       default_kkm = EXCLUDED.default_kkm,
       default_omr_sensitivity = EXCLUDED.default_omr_sensitivity,
-      school_logo_data_url = COALESCE(EXCLUDED.school_logo_data_url, school_workspaces.school_logo_data_url),
+      school_logo_data_url = CASE
+        WHEN $16::boolean THEN EXCLUDED.school_logo_data_url
+        ELSE school_workspaces.school_logo_data_url
+      END,
       appearance = CASE
         WHEN $15::boolean THEN EXCLUDED.appearance
         ELSE school_workspaces.appearance
       END,
-      updated_at = NOW()`,
+      updated_at = clock_timestamp()`,
     [
       scope.scopeKey,
       scope.uid,
@@ -261,12 +270,11 @@ async function upsertWorkspace(
       boundStr(schoolSettings.principalName, 120, ''),
       boundStr(schoolSettings.principalNip, 40, ''),
       Number(schoolSettings.defaultKkm ?? 75),
-      Number(schoolSettings.defaultOmrSensitivity ?? 0.25),
-      typeof schoolSettings.schoolLogoDataUrl === 'string'
-        ? schoolSettings.schoolLogoDataUrl.slice(0, 400000)
-        : null,
+      Number(schoolSettings.defaultOmrSensitivity ?? 0.3),
+      logoVal,
       JSON.stringify(appearance ?? {}),
       Boolean(appearance),
+      hasLogoField,
     ]
   );
 }
@@ -293,7 +301,7 @@ async function upsertTeacher(
       google_email, subjects, classes, is_active, created_at, updated_at
     ) VALUES (
       $1, $2, $3, $4, $5, $6, $7, $8,
-      $9, $10::jsonb, $11::jsonb, $12, NOW(), NOW()
+      $9, $10::jsonb, $11::jsonb, $12, NOW(), clock_timestamp()
     )
     ON CONFLICT (scope_key, id) DO UPDATE SET
       username = EXCLUDED.username,
@@ -305,7 +313,7 @@ async function upsertTeacher(
       subjects = EXCLUDED.subjects,
       classes = EXCLUDED.classes,
       is_active = EXCLUDED.is_active,
-      updated_at = NOW()`,
+      updated_at = clock_timestamp()`,
     [
       id,
       scope.scopeKey,
@@ -358,7 +366,7 @@ async function upsertStudent(
       name = EXCLUDED.name,
       class_name = EXCLUDED.class_name,
       gender = EXCLUDED.gender,
-      updated_at = NOW()`,
+      updated_at = clock_timestamp()`,
     [
       id,
       scope.scopeKey,
@@ -369,6 +377,52 @@ async function upsertStudent(
       student.gender === 'P' ? 'P' : 'L',
     ]
   );
+}
+
+async function upsertStudentsBatch(
+  client: Pool | PoolClient,
+  scope: ResolvedScope,
+  students: Record<string, unknown>[]
+) {
+  const chunkSize = 100;
+  for (let offset = 0; offset < students.length; offset += chunkSize) {
+    const chunk = students.slice(offset, offset + chunkSize);
+    const valuesSql: string[] = [];
+    const params: unknown[] = [];
+
+    chunk.forEach((student, idx) => {
+      const id = assertValidId(student.id, 'ID siswa');
+      const nisn = boundStr(student.nisn, 10).replace(/\D/g, '').padStart(10, '0').slice(0, 10);
+      const base = idx * 7;
+      valuesSql.push(
+        `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, NOW(), clock_timestamp())`
+      );
+      params.push(
+        id,
+        scope.scopeKey,
+        scope.uid,
+        nisn,
+        boundStr(student.name, 160, 'Siswa'),
+        boundStr(student.className, 40, '-'),
+        student.gender === 'P' ? 'P' : 'L'
+      );
+    });
+
+    if (valuesSql.length > 0) {
+      await client.query(
+        `INSERT INTO students (
+          id, scope_key, owner_uid, nisn, name, class_name, gender, created_at, updated_at
+        ) VALUES ${valuesSql.join(', ')}
+        ON CONFLICT (scope_key, id) DO UPDATE SET
+          nisn = EXCLUDED.nisn,
+          name = EXCLUDED.name,
+          class_name = EXCLUDED.class_name,
+          gender = EXCLUDED.gender,
+          updated_at = clock_timestamp()`,
+        params
+      );
+    }
+  }
 }
 
 async function upsertExam(
@@ -391,7 +445,7 @@ async function upsertExam(
     ) VALUES (
       $1, $2, $3, $4, $5, $6,
       $7, $8, $9::jsonb, $10, $11, $12, $13,
-      $14, $15, $16::jsonb, $17::jsonb, $18::jsonb, NOW(), NOW()
+      $14, $15, $16::jsonb, $17::jsonb, $18::jsonb, NOW(), clock_timestamp()
     )
     ON CONFLICT (scope_key, id) DO UPDATE SET
       teacher_name = EXCLUDED.teacher_name,
@@ -408,7 +462,7 @@ async function upsertExam(
       scoring = EXCLUDED.scoring,
       answer_keys = EXCLUDED.answer_keys,
       bonus_questions = EXCLUDED.bonus_questions,
-      updated_at = NOW()`,
+      updated_at = clock_timestamp()`,
     [
       id,
       scope.scopeKey,
@@ -453,7 +507,7 @@ async function upsertScanResult(
       $1, $2, $3, $4, $5, $6, $7,
       $8, $9, $10, $11::jsonb,
       $12, $13, $14, $15,
-      $16, $17, $18, $19, $20, NOW()
+      $16, $17, $18, $19, $20, clock_timestamp()
     )
     ON CONFLICT (scope_key, id) DO UPDATE SET
       nisn = EXCLUDED.nisn,
@@ -471,7 +525,7 @@ async function upsertScanResult(
       confidence = EXCLUDED.confidence,
       manually_corrected = EXCLUDED.manually_corrected,
       scanned_at = EXCLUDED.scanned_at,
-      updated_at = NOW()`,
+      updated_at = clock_timestamp()`,
     [
       id,
       scope.scopeKey,
@@ -586,7 +640,7 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
       }
 
       const timeRes = await pool.query<{ server_time: string }>(
-        "SELECT TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS server_time"
+        "SELECT TO_CHAR(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS server_time"
       );
       const serverTime = timeRes.rows[0]?.server_time ?? new Date().toISOString();
 
@@ -622,7 +676,8 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
         };
       }
 
-      const sinceIso = sinceDate.toISOString();
+      // Apply 2-second safety overlap to prevent missing concurrent commits across transactions
+      const sinceIso = new Date(Math.max(0, sinceDate.getTime() - 2000)).toISOString();
       const [wsRes, teachersRes, studentsRes, examsRes, resultsRes, activitiesRes, delRes] =
         await Promise.all([
           pool.query(
@@ -715,9 +770,7 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
             await upsertTeacher(client, scope, t as Record<string, unknown>);
           }
           const students = Array.isArray(dbPayload.students) ? dbPayload.students : [];
-          for (const s of students) {
-            await upsertStudent(client, scope, s as Record<string, unknown>);
-          }
+          await upsertStudentsBatch(client, scope, students as Record<string, unknown>[]);
           const exams = Array.isArray(dbPayload.exams) ? dbPayload.exams : [];
           for (const e of exams) {
             await upsertExam(client, scope, e as Record<string, unknown>);
@@ -768,9 +821,7 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
           await upsertStudent(client, scope, (payload.student ?? {}) as Record<string, unknown>);
         } else if (action === 'upsert_students_batch') {
           const students = Array.isArray(payload.students) ? payload.students : [];
-          for (const s of students) {
-            await upsertStudent(client, scope, s as Record<string, unknown>);
-          }
+          await upsertStudentsBatch(client, scope, students as Record<string, unknown>[]);
         } else if (action === 'upsert_exam') {
           await upsertExam(client, scope, (payload.exam ?? {}) as Record<string, unknown>);
         } else if (action === 'upsert_scan_result') {
@@ -786,7 +837,7 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
         }
 
         const timeRes = await client.query<{ server_time: string }>(
-          "SELECT TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS server_time"
+          "SELECT TO_CHAR(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS server_time"
         );
         await client.query('COMMIT');
         return {
@@ -896,7 +947,7 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
         }
 
         const timeRes = await client.query<{ server_time: string }>(
-          "SELECT TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS server_time"
+          "SELECT TO_CHAR(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS server_time"
         );
         await client.query('COMMIT');
         return {

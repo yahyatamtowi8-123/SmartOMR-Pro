@@ -49,6 +49,49 @@ export interface HybridMutationResult {
   serverTime: string | null;
 }
 
+const PENDING_QUEUE_KEY = 'smartomr_hybrid_pending_queue_v1';
+
+interface PendingMutationItem {
+  id: string;
+  method: 'POST' | 'PUT' | 'DELETE';
+  body: Record<string, unknown>;
+}
+
+function loadPendingMutations(): PendingMutationItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(PENDING_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PendingMutationItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingMutations(items: PendingMutationItem[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (items.length === 0) {
+      window.localStorage.removeItem(PENDING_QUEUE_KEY);
+    } else {
+      window.localStorage.setItem(PENDING_QUEUE_KEY, JSON.stringify(items.slice(-40)));
+    }
+  } catch {
+    // Ignore storage quota issues for retry queue
+  }
+}
+
+function enqueuePendingMutation(method: 'POST' | 'PUT' | 'DELETE', body: Record<string, unknown>): void {
+  const existing = loadPendingMutations();
+  existing.push({
+    id: `mut_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    method,
+    body,
+  });
+  savePendingMutations(existing);
+}
+
 async function getVerifiedToken(user: User): Promise<string> {
   return user.getIdToken();
 }
@@ -64,8 +107,10 @@ export async function fetchHybridCloudData(
 
   const response = await fetch(url, {
     method: 'GET',
+    cache: 'no-store',
     headers: {
       Authorization: `Bearer ${token}`,
+      'Cache-Control': 'no-cache',
     },
   });
 
@@ -97,22 +142,28 @@ export async function emitFirestoreSyncSignal(): Promise<void> {
       updated_by: DEVICE_SESSION_ID,
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'sync_signals/global');
+    // Retry once after brief backoff for transient mobile network glitches
+    await new Promise((r) => setTimeout(r, 600));
+    try {
+      await setDoc(signalRef, {
+        last_updated: serverTimestamp(),
+        updated_by: DEVICE_SESSION_ID,
+      });
+    } catch (retryError) {
+      handleFirestoreError(retryError ?? error, OperationType.WRITE, 'sync_signals/global');
+    }
   }
 }
 
-export async function mutateHybridAndSignal(
-  user: User | null,
+async function sendHybridRequest(
+  user: User,
   method: 'POST' | 'PUT' | 'DELETE',
   body: Record<string, unknown>
 ): Promise<HybridMutationResult> {
-  if (!user) {
-    return { configured: false, synced: false, serverTime: null };
-  }
-
   const token = await getVerifiedToken(user);
   const response = await fetch(NETLIFY_SYNC_ENDPOINT, {
     method,
+    cache: 'no-store',
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
@@ -127,11 +178,13 @@ export async function mutateHybridAndSignal(
   }
 
   if (!response.ok) {
-    throw new Error(
+    const err = new Error(
       typeof json.error === 'string'
         ? json.error
         : `Gagal menyimpan perubahan ke Cloud SQL (${response.status}).`
     );
+    (err as Error & { status?: number }).status = response.status;
+    throw err;
   }
 
   // Trigger lightweight Firestore signal only after Cloud SQL write succeeds
@@ -144,9 +197,63 @@ export async function mutateHybridAndSignal(
   };
 }
 
+export async function flushPendingHybridMutations(user: User | null): Promise<number> {
+  if (!user) return 0;
+  const queue = loadPendingMutations();
+  if (queue.length === 0) return 0;
+
+  let flushed = 0;
+  const remaining: PendingMutationItem[] = [];
+
+  for (let i = 0; i < queue.length; i++) {
+    const item = queue[i];
+    try {
+      const res = await sendHybridRequest(user, item.method, item.body);
+      if (!res.configured) {
+        remaining.push(...queue.slice(i));
+        break;
+      }
+      flushed++;
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      // Drop unrecoverable 4xx validation errors, keep transient network/5xx errors
+      if (!status || status >= 500) {
+        remaining.push(...queue.slice(i));
+        break;
+      }
+    }
+  }
+
+  savePendingMutations(remaining);
+  return flushed;
+}
+
+export async function mutateHybridAndSignal(
+  user: User | null,
+  method: 'POST' | 'PUT' | 'DELETE',
+  body: Record<string, unknown>
+): Promise<HybridMutationResult> {
+  if (!user) {
+    return { configured: false, synced: false, serverTime: null };
+  }
+
+  try {
+    // First flush any previously queued mutations in order so updates never land out-of-order
+    await flushPendingHybridMutations(user);
+    return await sendHybridRequest(user, method, body);
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
+    if (!status || status >= 500) {
+      enqueuePendingMutation(method, body);
+    }
+    throw err;
+  }
+}
+
 export function subscribeToGlobalSyncSignal(callbacks: {
   onRemoteChange: () => void;
   onError?: (message: string) => void;
+  initialSyncCompletedAtMs?: number;
 }): () => void {
   const signalRef = doc(db, 'sync_signals', 'global');
   let initialSeen = false;
@@ -170,6 +277,14 @@ export function subscribeToGlobalSyncSignal(callbacks: {
       if (!initialSeen) {
         initialSeen = true;
         lastSeenMillis = updatedMillis;
+        // If another device wrote to Firestore while our initial Cloud SQL GET was in flight, pull immediately!
+        if (
+          callbacks.initialSyncCompletedAtMs &&
+          updatedMillis > callbacks.initialSyncCompletedAtMs - 3000 &&
+          data.updated_by !== DEVICE_SESSION_ID
+        ) {
+          callbacks.onRemoteChange();
+        }
         return;
       }
 
@@ -225,9 +340,10 @@ export async function saveAppearanceToHybridCloud(
   schoolSettings: SchoolSettings,
   appearance: AppearanceSettings
 ): Promise<HybridMutationResult> {
+  const { schoolLogoDataUrl: _omitLogo, ...restSchoolSettings } = schoolSettings;
   return mutateHybridAndSignal(user, 'PUT', {
     action: 'upsert_appearance',
-    schoolSettings,
+    schoolSettings: restSchoolSettings,
     appearance,
   });
 }

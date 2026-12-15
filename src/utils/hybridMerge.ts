@@ -104,7 +104,10 @@ export function mergeHybridPayload(
     ? {
         ...(prev.appearance ?? DEFAULT_APPEARANCE),
         ...payload.appearance,
-        customBackgroundImageDataUrl: prev.appearance?.customBackgroundImageDataUrl,
+        customBackgroundImageDataUrl:
+          payload.appearance.customBackgroundImageDataUrl !== undefined
+            ? payload.appearance.customBackgroundImageDataUrl
+            : prev.appearance?.customBackgroundImageDataUrl,
       }
     : prev.appearance;
 
@@ -113,7 +116,9 @@ export function mergeHybridPayload(
         ...prev.schoolSettings,
         ...payload.schoolSettings,
         schoolLogoDataUrl:
-          payload.schoolSettings.schoolLogoDataUrl ?? prev.schoolSettings.schoolLogoDataUrl,
+          payload.schoolSettings.schoolLogoDataUrl !== undefined
+            ? payload.schoolSettings.schoolLogoDataUrl
+            : prev.schoolSettings.schoolLogoDataUrl,
       }
     : prev.schoolSettings;
 

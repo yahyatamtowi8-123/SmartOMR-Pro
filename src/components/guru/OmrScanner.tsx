@@ -68,8 +68,16 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
   const activeExam = exams.find((e) => e.id === selectedExamId) ?? exams[0] ?? null;
 
   const [sensitivity, setSensitivity] = useState(school.defaultOmrSensitivity);
+  const sensitivityTouchedRef = useRef(false);
+  useEffect(() => {
+    if (!sensitivityTouchedRef.current) {
+      setSensitivity(school.defaultOmrSensitivity);
+    }
+  }, [school.defaultOmrSensitivity]);
+
   const [lowLightBoost, setLowLightBoost] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraAspect, setCameraAspect] = useState<number>(3 / 4);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
 
@@ -108,6 +116,18 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
   const prevAnchorsRef = useRef<DetectedAnchors | null>(null);
   const streakRef = useRef(0);
   const burstLockRef = useRef(false);
+  const autoFlashLatchedRef = useRef(false);
+
+  const activeExamRef = useRef(activeExam);
+  activeExamRef.current = activeExam;
+  const sensitivityRef = useRef(sensitivity);
+  sensitivityRef.current = sensitivity;
+  const lowLightBoostRef = useRef(lowLightBoost);
+  lowLightBoostRef.current = lowLightBoost;
+  const flashModeRef = useRef(flashMode);
+  flashModeRef.current = flashMode;
+  const isLowLightRef = useRef(frameQuality.isLowLight);
+  isLowLightRef.current = frameQuality.isLowLight;
 
   const stopCamera = useCallback(() => {
     if (autoCapTimerRef.current) {
@@ -122,6 +142,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
     prevAnchorsRef.current = null;
     streakRef.current = 0;
     burstLockRef.current = false;
+    autoFlashLatchedRef.current = false;
     setCameraActive(false);
     setTorchHardwareActive(false);
     setTorchSupported(false);
@@ -163,9 +184,17 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
   );
 
   useEffect(() => {
-    if (!cameraActive || !torchSupported) return;
+    if (!cameraActive) return;
+    if (flashMode !== 'auto') {
+      autoFlashLatchedRef.current = false;
+    } else if (frameQuality.isLowLight) {
+      // Latch auto-flash ON during session so its own light does not cause strobing
+      autoFlashLatchedRef.current = true;
+    }
+
+    if (!torchSupported) return;
     const shouldTurnOn =
-      flashMode === 'on' || (flashMode === 'auto' && frameQuality.isLowLight);
+      flashMode === 'on' || (flashMode === 'auto' && autoFlashLatchedRef.current);
     if (shouldTurnOn !== torchHardwareActive) {
       void syncHardwareTorch(shouldTurnOn);
     }
@@ -194,15 +223,47 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
       return;
     }
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+    const constraintAttempts: MediaStreamConstraints[] = [
+      {
         video: {
-          facingMode: requestedFacing,
+          facingMode: { ideal: requestedFacing },
           width: { ideal: 1920 },
           height: { ideal: 1440 },
         },
         audio: false,
-      });
+      },
+      {
+        video: {
+          facingMode: { ideal: requestedFacing },
+        },
+        audio: false,
+      },
+      {
+        video: true,
+        audio: false,
+      },
+    ];
+
+    try {
+      let stream: MediaStream | null = null;
+      let lastErr: unknown = null;
+
+      for (const constraints of constraintAttempts) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(constraints);
+          break;
+        } catch (attemptErr) {
+          lastErr = attemptErr;
+          const name = attemptErr instanceof DOMException ? attemptErr.name : '';
+          if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+            throw attemptErr;
+          }
+        }
+      }
+
+      if (!stream) {
+        throw lastErr ?? new Error('Stream kamera gagal dibuka.');
+      }
 
       streamRef.current = stream;
       setCameraActive(true);
@@ -230,9 +291,17 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
       }
 
       requestAnimationFrame(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play().catch(() => {});
+        const vid = videoRef.current;
+        if (vid) {
+          vid.srcObject = stream;
+          vid.onloadedmetadata = () => {
+            if (vid.videoWidth > 0 && vid.videoHeight > 0) {
+              const ratio = Math.max(9 / 16, Math.min(16 / 9, vid.videoWidth / vid.videoHeight));
+              setCameraAspect(ratio);
+            }
+            void vid.play().catch(() => {});
+          };
+          void vid.play().catch(() => {});
         }
       });
     } catch (err) {
@@ -259,7 +328,8 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
    * before running homography & bubble detection.
    */
   const handleCaptureFromVideo = useCallback(async () => {
-    if (!videoRef.current || !activeExam || burstLockRef.current) return;
+    const currentExam = activeExamRef.current;
+    if (!videoRef.current || !currentExam || burstLockRef.current) return;
     burstLockRef.current = true;
     setIsBurstCapturing(true);
 
@@ -279,9 +349,9 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
         const ctx = c.getContext('2d', { willReadFrequently: true });
         if (ctx) {
           ctx.drawImage(videoRef.current, 0, 0, fullW, fullH);
-          // Evaluate sharpness on downsampled probe
-          const pw = 480;
-          const ph = Math.max(160, Math.round((fullH / Math.max(1, fullW)) * pw));
+          const scale = Math.min(1, 480 / Math.max(1, Math.min(fullW, fullH)));
+          const pw = Math.max(240, Math.min(860, Math.round(fullW * scale)));
+          const ph = Math.max(240, Math.min(860, Math.round(fullH * scale)));
           const probe = document.createElement('canvas');
           probe.width = pw;
           probe.height = ph;
@@ -295,7 +365,6 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
               bestCanvas = c;
             }
             if (sharp >= 52 && shot === 0) {
-              // Already ultra-sharp, no need to wait
               break;
             }
           }
@@ -307,14 +376,15 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
 
       const targetSource = bestCanvas ?? vid;
       const shouldBoostLight =
-        lowLightBoost ||
-        frameQuality.isLowLight ||
-        flashMode === 'on';
+        lowLightBoostRef.current ||
+        isLowLightRef.current ||
+        autoFlashLatchedRef.current ||
+        flashModeRef.current === 'on';
 
       const res = processImageSourceInBrowser(
         targetSource,
-        activeExam,
-        sensitivity,
+        currentExam,
+        sensitivityRef.current,
         undefined,
         shouldBoostLight
       );
@@ -327,15 +397,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
       burstLockRef.current = false;
       setIsBurstCapturing(false);
     }
-  }, [
-    activeExam,
-    applyProcessingResult,
-    flashMode,
-    frameQuality.isLowLight,
-    lowLightBoost,
-    sensitivity,
-    stopCamera,
-  ]);
+  }, [applyProcessingResult, stopCamera]);
 
   // AR Corner alignment + Anti-Blur Stability & Low-Light Detection loop
   useEffect(() => {
@@ -346,9 +408,16 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
 
     autoCapTimerRef.current = window.setInterval(() => {
       const vid = videoRef.current;
-      if (!vid || vid.readyState < 2 || !probeCtx || burstLockRef.current) return;
-      const w = 480;
-      const h = Math.round((vid.videoHeight / Math.max(1, vid.videoWidth)) * w) || 360;
+      const currentExam = activeExamRef.current;
+      if (!vid || vid.readyState < 2 || !probeCtx || !currentExam || burstLockRef.current) return;
+
+      const vw = vid.videoWidth || 640;
+      const vh = vid.videoHeight || 480;
+      // Ensure smaller dimension is at least 480px so landscape 16:9 webcams also preserve anchor detail
+      const probeScale = Math.min(1, 480 / Math.max(1, Math.min(vw, vh)));
+      const w = Math.max(320, Math.min(860, Math.round(vw * probeScale)));
+      const h = Math.max(320, Math.min(860, Math.round(vh * probeScale)));
+
       probeCanvas.width = w;
       probeCanvas.height = h;
       probeCtx.drawImage(vid, 0, 0, w, h);
@@ -358,7 +427,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
         data.data,
         w,
         h,
-        activeExam.paperSize ?? 'a4'
+        currentExam.paperSize ?? 'a4'
       );
 
       const quality = evaluateFrameStability({
@@ -394,7 +463,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
         autoCapTimerRef.current = null;
       }
     };
-  }, [activeExam, autoCapture, cameraActive, handleCaptureFromVideo]);
+  }, [activeExam?.id, activeExam?.paperSize, autoCapture, cameraActive, handleCaptureFromVideo]);
 
   const handleUploadPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
     setProcessingError(null);
@@ -661,7 +730,10 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                 <button
                   key={preset.label}
                   type="button"
-                  onClick={() => setSensitivity(preset.val)}
+                  onClick={() => {
+                    sensitivityTouchedRef.current = true;
+                    setSensitivity(preset.val);
+                  }}
                   className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                     Math.abs(sensitivity - preset.val) < 0.03
                       ? 'bg-[var(--app-accent)] text-white'
@@ -680,7 +752,10 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
             max={0.55}
             step={0.02}
             value={sensitivity}
-            onChange={(e) => setSensitivity(Number(e.target.value))}
+            onChange={(e) => {
+              sensitivityTouchedRef.current = true;
+              setSensitivity(Number(e.target.value));
+            }}
             className="mt-2 w-full accent-[var(--app-accent)]"
           />
         </div>
@@ -809,12 +884,15 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
             </div>
           )}
 
-          <div className="relative mx-auto aspect-[3/4] max-h-[540px] w-full max-w-md overflow-hidden rounded-lg bg-black">
+          <div
+            className="relative mx-auto max-h-[540px] w-full max-w-xl overflow-hidden rounded-lg bg-black"
+            style={{ aspectRatio: String(cameraAspect) }}
+          >
             <video
               ref={videoRef}
               playsInline
               muted
-              className="h-full w-full object-cover"
+              className="h-full w-full object-contain"
             />
             {/* AR 4-Corner Alignment Frame */}
             <div className="pointer-events-none absolute inset-4">

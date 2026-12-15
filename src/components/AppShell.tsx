@@ -34,6 +34,7 @@ interface AppShellProps {
   activeMenuId: string;
   onSelectMenu: (id: string) => void;
   onLogout: () => void;
+  logoutBusy?: boolean;
   firebaseUser?: User | null;
   onGoogleConnect?: () => Promise<void>;
   onCloudPush?: () => Promise<void>;
@@ -52,6 +53,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   activeMenuId,
   onSelectMenu,
   onLogout,
+  logoutBusy = false,
   firebaseUser,
   onGoogleConnect,
   onCloudPush,
@@ -133,11 +135,22 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
         <button
           type="button"
+          disabled={logoutBusy}
+          aria-busy={logoutBusy}
           onClick={onLogout}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-slate-100 transition-colors hover:border-rose-500 hover:bg-rose-700 hover:text-white"
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-slate-100 transition-colors hover:border-rose-500 hover:bg-rose-700 hover:text-white disabled:opacity-60"
         >
-          <LogOut className="h-4 w-4" />
-          Keluar (Logout)
+          {logoutBusy ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Keluar...</span>
+            </>
+          ) : (
+            <>
+              <LogOut className="h-4 w-4" />
+              <span>Keluar (Logout)</span>
+            </>
+          )}
         </button>
       </div>
     </div>
@@ -255,11 +268,17 @@ export const AppShell: React.FC<AppShellProps> = ({
 
             <button
               type="button"
+              disabled={logoutBusy}
+              aria-busy={logoutBusy}
               onClick={onLogout}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap sm:px-3 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap disabled:opacity-60 sm:px-3 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Keluar</span>
+              {logoutBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <LogOut className="h-3.5 w-3.5" />
+              )}
+              <span>{logoutBusy ? 'Keluar...' : 'Keluar'}</span>
             </button>
           </div>
         </header>

@@ -70,3 +70,25 @@ test('hybrid Netlify backend uses pg Pool with SSL and frontend uses relative Ne
   assert.ok(hybridClientTs.includes("'sync_signals', 'global'"));
   assert.ok(!hybridClientTs.includes("from 'pg'"));
 });
+
+test('Netlify auto-sync and camera permissions include race-safe timestamps, retry queue, and camera policy', () => {
+  const syncServiceTs = fs.readFileSync(
+    path.resolve(process.cwd(), 'netlify/functions/_lib/omrSyncService.ts'),
+    'utf8'
+  );
+  const hybridClientTs = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/services/hybridSync.ts'),
+    'utf8'
+  );
+  const netlifyToml = fs.readFileSync(
+    path.resolve(process.cwd(), 'netlify.toml'),
+    'utf8'
+  );
+
+  assert.ok(syncServiceTs.includes('clock_timestamp()'));
+  assert.ok(syncServiceTs.includes('upsertStudentsBatch'));
+  assert.ok(hybridClientTs.includes('flushPendingHybridMutations'));
+  assert.ok(hybridClientTs.includes("cache: 'no-store'"));
+  assert.ok(netlifyToml.includes('Permissions-Policy = "camera=(self), microphone=()"'));
+});
+

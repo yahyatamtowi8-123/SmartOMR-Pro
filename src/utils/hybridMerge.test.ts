@@ -138,3 +138,37 @@ test('mergeHybridPayload incremental sync upserts updates and applies deletion t
     'UAS Matematika Revisi'
   );
 });
+
+test('mergeHybridPayload syncs remote custom background and explicit logo clearing across devices', () => {
+  const prev = createInitialDatabase();
+  const prevWithLogoAndBg = {
+    ...prev,
+    schoolSettings: {
+      ...prev.schoolSettings,
+      schoolLogoDataUrl: 'data:image/png;base64,oldlogo',
+    },
+    appearance: {
+      ...prev.appearance!,
+      customBackgroundImageDataUrl: 'data:image/png;base64,oldbg',
+    },
+  };
+
+  const next = mergeHybridPayload(
+    prevWithLogoAndBg,
+    makePayload({
+      incremental: true,
+      hasWorkspace: true,
+      schoolSettings: {
+        ...prev.schoolSettings,
+        schoolLogoDataUrl: null,
+      },
+      appearance: {
+        themeMode: 'light',
+        customBackgroundImageDataUrl: 'data:image/png;base64,newbg',
+      },
+    })
+  );
+
+  assert.equal(next.schoolSettings.schoolLogoDataUrl, null);
+  assert.equal(next.appearance?.customBackgroundImageDataUrl, 'data:image/png;base64,newbg');
+});

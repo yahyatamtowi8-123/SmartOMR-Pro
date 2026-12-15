@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, LogIn, Moon, ScanLine, Sun } from 'lucide-react';
+import { Eye, EyeOff, Loader2, LogIn, Moon, ScanLine, Sun } from 'lucide-react';
 import { AppearanceSettings, SchoolSettings, UserAccount } from '../types/omr';
 import { AppearanceBackdrop } from './AppearanceBackdrop';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -8,7 +8,7 @@ interface LoginScreenProps {
   school: SchoolSettings;
   appearance: AppearanceSettings;
   users: UserAccount[];
-  onLoginSuccess: (user: UserAccount) => void;
+  onLoginSuccess: (user: UserAccount) => void | Promise<void>;
   onGoogleLogin?: () => Promise<void>;
   onToggleTheme: () => void;
 }
@@ -24,11 +24,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [loginBusy, setLoginBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const isBusy = loginBusy || googleBusy;
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isBusy) return;
     setErrorMsg(null);
 
     const trimmedUser = username.trim().toLowerCase();
@@ -58,11 +62,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       return;
     }
 
-    onLoginSuccess(matched);
+    setLoginBusy(true);
+    try {
+      await onLoginSuccess(matched);
+    } finally {
+      setLoginBusy(false);
+    }
   };
 
   const handleGoogleClick = async () => {
-    if (!onGoogleLogin) return;
+    if (!onGoogleLogin || isBusy) return;
     setErrorMsg(null);
     setGoogleBusy(true);
     try {
@@ -180,10 +189,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           <div className="space-y-2.5 pt-1 sm:space-y-3 sm:pt-2">
             <button
               type="submit"
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--app-accent)] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[var(--app-accent-hover)]"
+              disabled={isBusy}
+              aria-busy={loginBusy}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--app-accent)] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[var(--app-accent-hover)] disabled:cursor-not-allowed disabled:opacity-75"
             >
-              <LogIn className="h-4 w-4" />
-              Masuk
+              {loginBusy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Memverifikasi...</span>
+                </>
+              ) : (
+                <>
+                  <LogIn className="h-4 w-4" />
+                  <span>Masuk</span>
+                </>
+              )}
             </button>
 
             {onGoogleLogin && (
@@ -197,7 +217,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </div>
                 <GoogleSignInButton
                   onClick={() => void handleGoogleClick()}
-                  disabled={googleBusy}
+                  disabled={isBusy}
                   label={googleBusy ? 'Menghubungkan...' : 'Sign in with Google'}
                 />
               </>
