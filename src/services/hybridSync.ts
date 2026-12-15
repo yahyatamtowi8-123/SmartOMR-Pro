@@ -40,6 +40,8 @@ export const DEVICE_SESSION_ID = createDeviceSessionId();
 
 export interface HybridFetchResult {
   configured: boolean;
+  unavailable?: boolean;
+  error?: string;
   data: HybridCloudPayload | null;
 }
 
@@ -105,19 +107,41 @@ export async function fetchHybridCloudData(
     ? `${NETLIFY_SYNC_ENDPOINT}?since=${encodeURIComponent(since)}`
     : NETLIFY_SYNC_ENDPOINT;
 
-  const response = await fetch(url, {
-    method: 'GET',
-    cache: 'no-store',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Cache-Control': 'no-cache',
-    },
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Cache-Control': 'no-cache',
+      },
+    });
+  } catch {
+    return {
+      configured: true,
+      unavailable: true,
+      error: 'Koneksi ke server sinkronisasi Cloud SQL sedang terputus. Mencoba ulang otomatis...',
+      data: null,
+    };
+  }
 
   const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
 
   if (response.status === 503 && json.code === 'DB_NOT_CONFIGURED') {
     return { configured: false, data: null };
+  }
+
+  if (response.status === 503 || response.status === 502 || response.status === 504) {
+    return {
+      configured: true,
+      unavailable: true,
+      error:
+        typeof json.error === 'string'
+          ? json.error
+          : 'Database Cloud SQL sedang sibuk atau bangun dari mode hemat. Mencoba ulang otomatis...',
+      data: null,
+    };
   }
 
   if (!response.ok) {

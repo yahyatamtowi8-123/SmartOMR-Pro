@@ -185,7 +185,7 @@ export default function App() {
         activeUser,
         dbRef.current.schoolSettings,
         pending
-      ).catch((err) => console.error('Hybrid appearance sync error:', err));
+      ).catch((err) => console.warn('Hybrid appearance sync queued:', err));
     }
   }, []);
 
@@ -220,6 +220,9 @@ export default function App() {
     let unsubSignal: (() => void) | undefined;
     let pullInFlight = false;
     let pendingPull = false;
+    let initialSynced = false;
+    let retryTimerId: number | undefined;
+    let retryAttempts = 0;
 
     const restoreAutoSession = (resolvedScope: HybridSyncScope) => {
       setSession((prevSession) => {
@@ -252,6 +255,60 @@ export default function App() {
       });
     };
 
+    const attemptInitialHydration = async (fallbackScope: HybridSyncScope): Promise<void> => {
+      try {
+        await flushPendingHybridMutations(firebaseUser);
+        const initial = await fetchHybridCloudData(firebaseUser);
+        if (cancelled) return;
+
+        if (!initial.configured) {
+          initialSynced = true;
+          setSyncScope(fallbackScope);
+          restoreAutoSession(fallbackScope);
+          return;
+        }
+
+        if (initial.unavailable || !initial.data) {
+          setSyncScope(fallbackScope);
+          restoreAutoSession(fallbackScope);
+          if (retryAttempts < 3 && !cancelled) {
+            retryAttempts += 1;
+            const delayMs = retryAttempts * 8000;
+            retryTimerId = window.setTimeout(() => {
+              if (!cancelled && !initialSynced) {
+                void attemptInitialHydration(fallbackScope);
+              }
+            }, delayMs);
+          }
+          return;
+        }
+
+        initialSynced = true;
+        const resolvedScope: HybridSyncScope = initial.data.scope ?? fallbackScope;
+        setSyncScope(resolvedScope);
+
+        if (
+          !initial.data.hasWorkspace &&
+          (resolvedScope.kind === 'workspace' || resolvedScope.isAdmin)
+        ) {
+          const pushRes = await pushAllToHybridCloud(firebaseUser, dbRef.current);
+          if (cancelled) return;
+          lastSyncTimeRef.current = pushRes.serverTime ?? initial.data.serverTime;
+        } else {
+          updateDatabase((prev) => mergeHybridPayload(prev, initial.data!));
+          lastSyncTimeRef.current = initial.data.serverTime;
+        }
+
+        restoreAutoSession(resolvedScope);
+      } catch (err) {
+        console.warn('Initial hybrid cloud sync notice:', err);
+        if (!cancelled) {
+          setSyncScope(fallbackScope);
+          restoreAutoSession(fallbackScope);
+        }
+      }
+    };
+
     const runIncrementalPull = async () => {
       if (cancelled) return;
       if (pullInFlight) {
@@ -264,7 +321,8 @@ export default function App() {
         do {
           pendingPull = false;
           const delta = await fetchHybridCloudData(firebaseUser, lastSyncTimeRef.current);
-          if (cancelled || !delta.configured || !delta.data) break;
+          if (cancelled || !delta.configured || delta.unavailable || !delta.data) break;
+          initialSynced = true;
           updateDatabase((prev) => mergeHybridPayload(prev, delta.data!));
           lastSyncTimeRef.current = delta.data.serverTime;
         } while (pendingPull && !cancelled);
@@ -283,41 +341,7 @@ export default function App() {
       };
       const syncStartedAtMs = Date.now();
 
-      try {
-        await flushPendingHybridMutations(firebaseUser);
-        const initial = await fetchHybridCloudData(firebaseUser);
-        if (cancelled) return;
-
-        if (!initial.configured || !initial.data) {
-          setSyncScope(fallbackScope);
-          restoreAutoSession(fallbackScope);
-          return;
-        }
-
-        const resolvedScope: HybridSyncScope = initial.data.scope ?? fallbackScope;
-        setSyncScope(resolvedScope);
-
-        if (
-          !initial.data.hasWorkspace &&
-          (resolvedScope.kind === 'workspace' || resolvedScope.isAdmin)
-        ) {
-          const pushRes = await pushAllToHybridCloud(firebaseUser, dbRef.current);
-          if (cancelled) return;
-          lastSyncTimeRef.current = pushRes.serverTime ?? initial.data.serverTime;
-        } else {
-          updateDatabase((prev) => mergeHybridPayload(prev, initial.data!));
-          lastSyncTimeRef.current = initial.data.serverTime;
-        }
-
-        restoreAutoSession(resolvedScope);
-      } catch (err) {
-        console.error('Initial hybrid cloud sync warning:', err);
-        if (!cancelled) {
-          setSyncScope(fallbackScope);
-          restoreAutoSession(fallbackScope);
-        }
-      }
-
+      await attemptInitialHydration(fallbackScope);
       if (cancelled) return;
 
       unsubSignal = subscribeToGlobalSyncSignal({
@@ -366,6 +390,7 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      if (retryTimerId) window.clearTimeout(retryTimerId);
       if (unsubSignal) unsubSignal();
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onOnline);
@@ -523,8 +548,15 @@ export default function App() {
     setCloudNotice(null);
     try {
       const res = await fetchHybridCloudData(firebaseUser);
-      if (!res.configured || !res.data) {
+      if (!res.configured) {
         setCloudNotice('Database Cloud SQL PostgreSQL belum dikonfigurasi pada server.');
+        return;
+      }
+      if (res.unavailable || !res.data) {
+        setCloudNotice(
+          res.error ??
+            'Database Cloud SQL PostgreSQL sedang sibuk atau belum merespons. Silakan coba lagi.'
+        );
         return;
       }
       if (res.data.scope) setSyncScope(res.data.scope);
@@ -597,7 +629,7 @@ export default function App() {
         teacher,
         prevTeacher?.googleEmail,
         activity
-      ).catch((err) => console.error('Hybrid teacher sync error:', err));
+      ).catch((err) => console.warn('Hybrid teacher sync error:', err));
     }
   };
 
@@ -617,7 +649,7 @@ export default function App() {
     const activeUser = firebaseUserRef.current;
     if (activeUser && target) {
       void deleteTeacherFromHybridCloud(activeUser, userId, target.googleEmail).catch((err) =>
-        console.error('Hybrid teacher delete error:', err)
+        console.warn('Hybrid teacher delete error:', err)
       );
     }
   };
@@ -638,7 +670,7 @@ export default function App() {
     const activeUser = firebaseUserRef.current;
     if (activeUser) {
       void saveStudentToHybridCloud(activeUser, student, activity).catch((err) =>
-        console.error('Hybrid student sync error:', err)
+        console.warn('Hybrid student sync error:', err)
       );
     }
   };
@@ -691,11 +723,11 @@ export default function App() {
           title: sheetMeta.title,
           sheetTitle: sheetMeta.sheetTitle,
           kind: 'students',
-        }).catch((err) => console.error('Hybrid sheet link error:', err));
+        }).catch((err) => console.warn('Hybrid sheet link error:', err));
       }
       if (upsertedList.length > 0) {
         void saveStudentsBatchToHybridCloud(activeUser, upsertedList, activity).catch((err) =>
-          console.error('Hybrid bulk student sync error:', err)
+          console.warn('Hybrid bulk student sync error:', err)
         );
       }
     }
@@ -710,7 +742,7 @@ export default function App() {
     const activeUser = firebaseUserRef.current;
     if (activeUser) {
       void deleteStudentsFromHybridCloud(activeUser, [studentId]).catch((err) =>
-        console.error('Hybrid student delete error:', err)
+        console.warn('Hybrid student delete error:', err)
       );
     }
   };
@@ -746,13 +778,13 @@ export default function App() {
         void deleteStudentsFromHybridCloud(
           activeUser,
           affected.map((s) => s.id)
-        ).catch((err) => console.error('Hybrid class delete error:', err));
+        ).catch((err) => console.warn('Hybrid class delete error:', err));
       } else if (targetClass) {
         void saveStudentsBatchToHybridCloud(
           activeUser,
           affected.map((s) => ({ ...s, className: targetClass })),
           activity
-        ).catch((err) => console.error('Hybrid class promote error:', err));
+        ).catch((err) => console.warn('Hybrid class promote error:', err));
       }
     }
   };
@@ -775,7 +807,7 @@ export default function App() {
         updated,
         dbRef.current.appearance,
         activity
-      ).catch((err) => console.error('Hybrid school settings sync error:', err));
+      ).catch((err) => console.warn('Hybrid school settings sync error:', err));
     }
   };
 
@@ -802,7 +834,7 @@ export default function App() {
         activeUser,
         { ...currentUser, username, password, fullName },
         currentUser.googleEmail
-      ).catch((err) => console.error('Hybrid admin credentials sync error:', err));
+      ).catch((err) => console.warn('Hybrid admin credentials sync error:', err));
     }
   };
 
@@ -813,7 +845,7 @@ export default function App() {
     const activeUser = firebaseUserRef.current;
     if (activeUser) {
       void pushAllToHybridCloud(activeUser, nextDb).catch((err) =>
-        console.error('Hybrid restore sync error:', err)
+        console.warn('Hybrid restore sync error:', err)
       );
     }
   };
@@ -844,7 +876,7 @@ export default function App() {
     const activeUser = firebaseUserRef.current;
     if (activeUser) {
       void saveExamToHybridCloud(activeUser, exam, activity).catch((err) =>
-        console.error('Hybrid exam sync error:', err)
+        console.warn('Hybrid exam sync error:', err)
       );
     }
   };
@@ -859,7 +891,7 @@ export default function App() {
     const activeUser = firebaseUserRef.current;
     if (activeUser) {
       void deleteExamFromHybridCloud(activeUser, examId).catch((err) =>
-        console.error('Hybrid exam delete error:', err)
+        console.warn('Hybrid exam delete error:', err)
       );
     }
   };
@@ -883,7 +915,7 @@ export default function App() {
     const activeUser = firebaseUserRef.current;
     if (activeUser) {
       void saveScanResultToHybridCloud(activeUser, result, activity).catch((err) =>
-        console.error('Hybrid scan result sync error:', err)
+        console.warn('Hybrid scan result sync error:', err)
       );
     }
   };
@@ -897,7 +929,7 @@ export default function App() {
     const activeUser = firebaseUserRef.current;
     if (activeUser) {
       void deleteScanResultFromHybridCloud(activeUser, resultId).catch((err) =>
-        console.error('Hybrid scan delete error:', err)
+        console.warn('Hybrid scan delete error:', err)
       );
     }
   };
@@ -928,7 +960,7 @@ export default function App() {
           examId,
         },
         activity
-      ).catch((err) => console.error('Hybrid sheet link error:', err));
+      ).catch((err) => console.warn('Hybrid sheet link error:', err));
     }
   };
 
@@ -1152,7 +1184,7 @@ export default function App() {
                   const activeUser = firebaseUserRef.current;
                   if (activeUser && updatedExam) {
                     void saveExamToHybridCloud(activeUser, updatedExam).catch((err) =>
-                      console.error('Hybrid paper size sync error:', err)
+                      console.warn('Hybrid paper size sync error:', err)
                     );
                   }
                 }}

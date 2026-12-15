@@ -5,12 +5,83 @@ declare global {
   var _omrSchemaPromise: Promise<void> | undefined;
 }
 
+function resolveDbEnv() {
+  const rawHost = (process.env.DB_HOST ?? process.env.SQL_HOST ?? '').trim();
+  let host = rawHost;
+  let inferredPort: number | undefined;
+
+  if (host && !host.startsWith('/') && !host.includes('[') && host.includes(':')) {
+    const colonParts = host.split(':');
+    if (colonParts.length === 2 && /^\d+$/.test(colonParts[1])) {
+      host = colonParts[0];
+      inferredPort = Number(colonParts[1]);
+    }
+  }
+
+  const explicitPort = process.env.DB_PORT ?? process.env.SQL_PORT;
+  const parsedPort = Number(explicitPort || inferredPort || '5432');
+  const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 5432;
+
+  const user = (process.env.DB_USER ?? process.env.SQL_USER ?? '').trim();
+  const password = process.env.DB_PASSWORD ?? process.env.SQL_PASSWORD ?? '';
+  const database = (process.env.DB_NAME ?? process.env.SQL_DB_NAME ?? '').trim();
+
+  return { host, port, user, password, database };
+}
+
 export function isPostgresConfigured(): boolean {
-  return Boolean(
-    process.env.DB_HOST?.trim() &&
-      process.env.DB_USER?.trim() &&
-      process.env.DB_NAME?.trim()
-  );
+  const { host, user, database } = resolveDbEnv();
+  return Boolean(host && user && database);
+}
+
+export function isDatabaseConnectivityError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { message?: unknown; code?: unknown; cause?: unknown };
+  const msg = typeof e.message === 'string' ? e.message.toLowerCase() : '';
+  const code = typeof e.code === 'string' ? e.code.toUpperCase() : '';
+
+  const connectivityCodes = new Set([
+    'ETIMEDOUT',
+    'ECONNREFUSED',
+    'ENOTFOUND',
+    'ECONNRESET',
+    'EHOSTUNREACH',
+    'ENETUNREACH',
+    'EPIPE',
+    'EAI_AGAIN',
+    '57P01',
+    '57P02',
+    '57P03',
+    '08000',
+    '08001',
+    '08003',
+    '08006',
+  ]);
+
+  if (connectivityCodes.has(code)) return true;
+
+  if (
+    msg.includes('connection terminated') ||
+    msg.includes('connection timeout') ||
+    msg.includes('timeout expired') ||
+    msg.includes('the database system is starting up') ||
+    msg.includes('connect etimedout') ||
+    msg.includes('connect econnrefused') ||
+    msg.includes('getaddrinfo enotfound')
+  ) {
+    return true;
+  }
+
+  return e.cause ? isDatabaseConnectivityError(e.cause) : false;
+}
+
+export async function resetPool(): Promise<void> {
+  const existing = globalThis._omrPgPool;
+  globalThis._omrPgPool = undefined;
+  globalThis._omrSchemaPromise = undefined;
+  if (existing) {
+    await existing.end().catch(() => undefined);
+  }
 }
 
 export function getPool(): Pool {
@@ -19,25 +90,28 @@ export function getPool(): Pool {
   }
 
   if (!globalThis._omrPgPool) {
-    const host = process.env.DB_HOST!.trim();
-    const port = Number(process.env.DB_PORT || '5432');
+    const { host, port, user, password, database } = resolveDbEnv();
     const isUnixSocket = host.startsWith('/');
     const useSsl = process.env.DB_SSL !== 'false' && !isUnixSocket;
+    const isServerless = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
     globalThis._omrPgPool = new Pool({
       host,
-      port: Number.isFinite(port) && port > 0 ? port : 5432,
-      user: process.env.DB_USER!.trim(),
-      password: process.env.DB_PASSWORD ?? '',
-      database: process.env.DB_NAME!.trim(),
-      max: 10,
-      connectionTimeoutMillis: 10000,
-      idleTimeoutMillis: 30000,
+      port,
+      user,
+      password,
+      database,
+      max: isServerless ? 5 : 10,
+      connectionTimeoutMillis: isServerless ? 9000 : 25000,
+      idleTimeoutMillis: 20000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10000,
+      allowExitOnIdle: isServerless,
       ssl: useSsl ? { rejectUnauthorized: false } : false,
     });
 
     globalThis._omrPgPool.on('error', (err) => {
-      console.error('Unexpected error on idle PostgreSQL pool client:', err);
+      console.warn('Idle PostgreSQL pool client notice:', err instanceof Error ? err.message : err);
     });
   }
 

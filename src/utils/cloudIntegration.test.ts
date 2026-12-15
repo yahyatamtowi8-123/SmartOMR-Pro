@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { extractSpreadsheetId } from '../services/googleWorkspace.ts';
+import { isDatabaseConnectivityError } from '../../netlify/functions/_lib/db.ts';
 
 test('extractSpreadsheetId parses full Google Sheets URLs and raw IDs', () => {
   assert.equal(
@@ -87,8 +88,25 @@ test('Netlify auto-sync and camera permissions include race-safe timestamps, ret
 
   assert.ok(syncServiceTs.includes('clock_timestamp()'));
   assert.ok(syncServiceTs.includes('upsertStudentsBatch'));
+  assert.ok(syncServiceTs.includes('DB_UNAVAILABLE'));
   assert.ok(hybridClientTs.includes('flushPendingHybridMutations'));
   assert.ok(hybridClientTs.includes("cache: 'no-store'"));
+  assert.ok(hybridClientTs.includes('unavailable: true'));
   assert.ok(netlifyToml.includes('Permissions-Policy = "camera=(self), microphone=()"'));
 });
+
+test('isDatabaseConnectivityError detects pg timeout and unexpected termination causes', () => {
+  const innerCause = new Error('Connection terminated unexpectedly');
+  const outerTimeout = new Error('Connection terminated due to connection timeout', {
+    cause: innerCause,
+  });
+  const econnrefused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+  const validationErr = new Error('Parameter since harus valid');
+
+  assert.equal(isDatabaseConnectivityError(outerTimeout), true);
+  assert.equal(isDatabaseConnectivityError(innerCause), true);
+  assert.equal(isDatabaseConnectivityError(econnrefused), true);
+  assert.equal(isDatabaseConnectivityError(validationErr), false);
+});
+
 

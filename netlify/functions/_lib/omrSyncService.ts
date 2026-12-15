@@ -1,6 +1,12 @@
 import type { Pool, PoolClient } from 'pg';
 import type { DecodedIdToken } from 'firebase-admin/auth';
-import { ensureSchema, getPool, isPostgresConfigured } from './db.ts';
+import {
+  ensureSchema,
+  getPool,
+  isDatabaseConnectivityError,
+  isPostgresConfigured,
+  resetPool,
+} from './db.ts';
 import { verifyBearerToken } from './firebaseAdmin.ts';
 
 const SHARED_SCHOOL_ID = 'utama';
@@ -969,6 +975,21 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
   } catch (err) {
     if (err instanceof HttpValidationError) {
       return { status: err.status, body: { error: err.message } };
+    }
+    if (isDatabaseConnectivityError(err)) {
+      await resetPool();
+      console.warn(
+        'Cloud SQL OMR sync connectivity warning:',
+        err instanceof Error ? err.message : err
+      );
+      return {
+        status: 503,
+        body: {
+          error:
+            'Koneksi ke database Cloud SQL PostgreSQL sedang sibuk atau timeout. Pastikan instance Cloud SQL aktif & Authorized Networks mengizinkan koneksi server.',
+          code: 'DB_UNAVAILABLE',
+        },
+      };
     }
     console.error('Cloud SQL OMR sync error:', err);
     return {
