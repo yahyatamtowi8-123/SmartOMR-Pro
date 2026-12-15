@@ -188,17 +188,27 @@ function findAnchorInQuadrant(
 
   const visited = new Uint8Array(width * height);
   const minDim = Math.min(width, height);
-  const minArea = Math.max(18, Math.floor((minDim * 0.012) ** 2));
+  const minArea = Math.max(16, Math.floor((minDim * 0.011) ** 2));
   const maxArea = Math.floor((minDim * 0.095) ** 2);
+  // Window half-size must exceed the largest possible anchor square so interior pixels stay darker than localMean
+  const boxHalf = Math.max(36, Math.round(minDim * 0.085));
 
   let bestScore = -Infinity;
   let bestPoint: Point2D | null = null;
 
   const isDarkPixel = (x: number, y: number): boolean => {
     const val = gray[y * width + x];
-    if (val > 175) return false;
-    const localMean = getBoxMean(integral, width, height, x - 24, y - 24, x + 24, y + 24);
-    return val < localMean - 24;
+    if (val > 180) return false;
+    const localMean = getBoxMean(
+      integral,
+      width,
+      height,
+      x - boxHalf,
+      y - boxHalf,
+      x + boxHalf,
+      y + boxHalf
+    );
+    return val < localMean - 20;
   };
 
   for (let y = yStart; y < yEnd; y += 2) {
@@ -210,20 +220,16 @@ function findAnchorInQuadrant(
       const queueY: number[] = [y];
       visited[idx] = 1;
       let head = 0;
-      let sumX = 0;
-      let sumY = 0;
       let count = 0;
       let minX = x;
       let maxX = x;
       let minY = y;
       let maxY = y;
 
-      while (head < queueX.length && count < maxArea + 200) {
+      while (head < queueX.length && count < maxArea + 240) {
         const cx = queueX[head];
         const cy = queueY[head];
         head++;
-        sumX += cx;
-        sumY += cy;
         count++;
         if (cx < minX) minX = cx;
         if (cx > maxX) maxX = cx;
@@ -253,10 +259,48 @@ function findAnchorInQuadrant(
       const bh = maxY - minY + 1;
       const aspect = bw / Math.max(1, bh);
       const fillDensity = count / (bw * bh);
-      if (aspect < 0.6 || aspect > 1.6 || fillDensity < 0.58) continue;
+      if (aspect < 0.6 || aspect > 1.62 || fillDensity < 0.58) continue;
 
-      const centroidX = sumX / count;
-      const centroidY = sumY / count;
+      // Verify printed square sits surrounded by lighter paper (rejects dark desk corners & shadows)
+      const pad = Math.max(4, Math.round(Math.max(bw, bh) * 0.45));
+      const outerMean = getBoxMean(
+        integral,
+        width,
+        height,
+        minX - pad,
+        minY - pad,
+        maxX + pad,
+        maxY + pad
+      );
+      const innerMean = getBoxMean(integral, width, height, minX, minY, maxX + 1, maxY + 1);
+      const outerArea =
+        (Math.min(width, maxX + pad) - Math.max(0, minX - pad)) *
+        (Math.min(height, maxY + pad) - Math.max(0, minY - pad));
+      const innerArea = bw * bh;
+      const ringArea = Math.max(1, outerArea - innerArea);
+      const surroundMean = (outerMean * outerArea - innerMean * innerArea) / ringArea;
+      const contrast = surroundMean - innerMean;
+      if (contrast < 22 || surroundMean < 42) continue;
+
+      // Sub-pixel darkness-weighted centroid inside the bounding box
+      let wSum = 0;
+      let wxSum = 0;
+      let wySum = 0;
+      const refLight = Math.min(255, surroundMean);
+      for (let py = Math.max(0, minY - 1); py <= Math.min(height - 1, maxY + 1); py++) {
+        for (let px = Math.max(0, minX - 1); px <= Math.min(width - 1, maxX + 1); px++) {
+          const weight = Math.max(0, refLight - gray[py * width + px]);
+          if (weight > 12) {
+            wSum += weight;
+            wxSum += px * weight;
+            wySum += py * weight;
+          }
+        }
+      }
+      if (wSum <= 0) continue;
+
+      const centroidX = wxSum / wSum;
+      const centroidY = wySum / wSum;
 
       let cornerBonus = 0;
       if (targetCorner === 'tl') cornerBonus = -(centroidX / width + centroidY / height);
@@ -264,7 +308,8 @@ function findAnchorInQuadrant(
       if (targetCorner === 'bl') cornerBonus = -centroidX / width + centroidY / height;
       if (targetCorner === 'br') cornerBonus = centroidX / width + centroidY / height;
 
-      const score = fillDensity * 2 + cornerBonus * 1.5 - Math.abs(1 - aspect);
+      const contrastBonus = Math.min(1.5, contrast / 90);
+      const score = fillDensity * 2.2 + contrastBonus + cornerBonus * 0.9 - Math.abs(1 - aspect);
       if (score > bestScore) {
         bestScore = score;
         bestPoint = { x: centroidX, y: centroidY };
@@ -273,6 +318,33 @@ function findAnchorInQuadrant(
   }
 
   return bestPoint;
+}
+
+function isValidAnchorQuad(
+  tl: Point2D,
+  tr: Point2D,
+  bl: Point2D,
+  br: Point2D,
+  width: number,
+  height: number
+): boolean {
+  if (tl.x >= tr.x || bl.x >= br.x || tl.y >= bl.y || tr.y >= br.y) {
+    return false;
+  }
+  // Shoelace area check: ensure anchors span a realistic portion of the image
+  const area =
+    0.5 *
+    Math.abs(
+      tl.x * tr.y -
+        tr.x * tl.y +
+        tr.x * br.y -
+        br.x * tr.y +
+        br.x * bl.y -
+        bl.x * br.y +
+        bl.x * tl.y -
+        tl.x * bl.y
+    );
+  return area >= width * height * 0.12;
 }
 
 export function detectCornerAnchors(
@@ -285,12 +357,12 @@ export function detectCornerAnchors(
   const integral = buildIntegralImage(gray, width, height);
   const paper = getPaperSpec(paperSize);
 
-  const tl = findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.0, 0.35, 0.3, 'tl');
-  const tr = findAnchorInQuadrant(gray, integral, width, height, 0.65, 0.0, 1.0, 0.3, 'tr');
-  const bl = findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.7, 0.35, 1.0, 'bl');
-  const br = findAnchorInQuadrant(gray, integral, width, height, 0.65, 0.7, 1.0, 1.0, 'br');
+  const tl = findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.0, 0.44, 0.38, 'tl');
+  const tr = findAnchorInQuadrant(gray, integral, width, height, 0.56, 0.0, 1.0, 0.38, 'tr');
+  const bl = findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.62, 0.44, 1.0, 'bl');
+  const br = findAnchorInQuadrant(gray, integral, width, height, 0.56, 0.62, 1.0, 1.0, 'br');
 
-  if (tl && tr && bl && br) {
+  if (tl && tr && bl && br && isValidAnchorQuad(tl, tr, bl, br, width, height)) {
     return { tl, tr, bl, br, autoDetected: true };
   }
 
@@ -393,7 +465,7 @@ function estimateLocalPaperWhite(
   radiusPx: number
 ): number {
   const innerR = radiusPx * 1.28;
-  const outerR = radiusPx * 2.4;
+  const outerR = radiusPx * 2.35;
   const innerR2 = innerR * innerR;
   const outerR2 = outerR * outerR;
   const minX = Math.max(0, Math.floor(cx - outerR));
@@ -415,8 +487,62 @@ function estimateLocalPaperWhite(
 
   if (ringSamples.length === 0) return 235;
   ringSamples.sort((a, b) => a - b);
-  const idx = Math.min(ringSamples.length - 1, Math.floor(ringSamples.length * 0.8));
-  return Math.max(85, ringSamples[idx]);
+  const idx = Math.min(ringSamples.length - 1, Math.floor(ringSamples.length * 0.82));
+  return Math.max(72, ringSamples[idx]);
+}
+
+function measureBubbleAtCenter(
+  gray: Uint8Array,
+  width: number,
+  height: number,
+  tx: number,
+  ty: number,
+  innerRadius: number,
+  paperWhite: number,
+  lowLightBoost: boolean
+): number {
+  const r2 = innerRadius * innerRadius;
+  const minX = Math.max(0, Math.floor(tx - innerRadius));
+  const maxX = Math.min(width - 1, Math.ceil(tx + innerRadius));
+  const minY = Math.max(0, Math.floor(ty - innerRadius));
+  const maxY = Math.min(height - 1, Math.ceil(ty + innerRadius));
+  const normBase = Math.max(55, paperWhite);
+
+  const noiseFloor = lowLightBoost ? 0.14 : 0.17;
+  const fullBlackDrop = lowLightBoost ? 0.48 : 0.58;
+  const strongThreshold = lowLightBoost ? 0.34 : 0.40;
+  const inkSpan = Math.max(0.15, fullBlackDrop - noiseFloor);
+
+  const inkValues: number[] = [];
+  let strongPixels = 0;
+  let inkSum = 0;
+
+  for (let y = minY; y <= maxY; y++) {
+    const dy = y - ty;
+    for (let x = minX; x <= maxX; x++) {
+      const dx = x - tx;
+      if (dx * dx + dy * dy <= r2) {
+        const drop = Math.max(0, paperWhite - gray[y * width + x]);
+        const rel = Math.min(1, drop / normBase);
+        const ink = rel <= noiseFloor ? 0 : Math.min(1, (rel - noiseFloor) / inkSpan);
+        inkValues.push(ink);
+        inkSum += ink;
+        if (rel >= strongThreshold) {
+          strongPixels++;
+        }
+      }
+    }
+  }
+
+  const totalPixels = inkValues.length;
+  if (totalPixels === 0) return 0;
+
+  inkValues.sort((a, b) => a - b);
+  const medianInk = inkValues[Math.floor(totalPixels * 0.5)] ?? 0;
+  const strongFrac = strongPixels / totalPixels;
+  const meanInk = inkSum / totalPixels;
+
+  return Math.min(1, strongFrac * 0.35 + meanInk * 0.35 + medianInk * 0.3);
 }
 
 function measureBubbleFillRatio(
@@ -429,62 +555,158 @@ function measureBubbleFillRatio(
   radiusPx: number,
   lowLightBoost = false
 ): number {
-  const innerRadius = Math.max(2, radiusPx * 0.69);
-  const r2 = innerRadius * innerRadius;
+  const innerRadius = Math.max(2.2, radiusPx * 0.66);
   const paperWhite = estimateLocalPaperWhite(gray, width, height, cx, cy, radiusPx);
-  const darkDropThreshold = Math.max(
-    lowLightBoost ? 16 : 22,
-    paperWhite * (lowLightBoost ? 0.13 : 0.16)
-  );
-  const contrastSpan = Math.max(48, paperWhite * (lowLightBoost ? 0.42 : 0.5));
+  // Constrain local center search within 0.28*R so probe disk (0.66*R) stays strictly inside bubble outline (< 0.94*R)
+  const step = Math.max(1, Math.round(radiusPx * 0.24));
 
   const offsets = [
     [0, 0],
-    [-1, 0],
-    [1, 0],
-    [0, -1],
-    [0, 1],
+    [-step, 0],
+    [step, 0],
+    [0, -step],
+    [0, step],
+    [-step, -step],
+    [step, -step],
+    [-step, step],
+    [step, step],
   ];
 
   let bestScore = 0;
   for (const [ox, oy] of offsets) {
-    const tx = cx + ox;
-    const ty = cy + oy;
-    const minX = Math.max(0, Math.floor(tx - innerRadius));
-    const maxX = Math.min(width - 1, Math.ceil(tx + innerRadius));
-    const minY = Math.max(0, Math.floor(ty - innerRadius));
-    const maxY = Math.min(height - 1, Math.ceil(ty + innerRadius));
-
-    let totalPixels = 0;
-    let darkPixels = 0;
-    let dropSum = 0;
-
-    for (let y = minY; y <= maxY; y++) {
-      const dy = y - ty;
-      for (let x = minX; x <= maxX; x++) {
-        const dx = x - tx;
-        if (dx * dx + dy * dy <= r2) {
-          totalPixels++;
-          const drop = Math.max(0, paperWhite - gray[y * width + x]);
-          dropSum += Math.min(contrastSpan, drop);
-          if (drop >= darkDropThreshold) {
-            darkPixels++;
-          }
-        }
-      }
-    }
-
-    if (totalPixels > 0) {
-      const darkFrac = darkPixels / totalPixels;
-      const meanContrast = dropSum / (totalPixels * contrastSpan);
-      const score = Math.min(1, darkFrac * 0.72 + meanContrast * 0.28);
-      if (score > bestScore) {
-        bestScore = score;
-      }
+    const score = measureBubbleAtCenter(
+      gray,
+      width,
+      height,
+      cx + ox,
+      cy + oy,
+      innerRadius,
+      paperWhite,
+      lowLightBoost
+    );
+    if (score > bestScore) {
+      bestScore = score;
     }
   }
 
   return bestScore;
+}
+
+interface GridTargetSample {
+  xPx: number;
+  yPx: number;
+  radiusPx: number;
+}
+
+/**
+ * Estimates a local 2D block offset (dx, dy) in [-5..+5] px after homography warp
+ * to compensate for slight lens distortion, paper curl, or printer margin scaling.
+ */
+function estimateBlockGridOffset(
+  gray: Uint8Array,
+  width: number,
+  height: number,
+  bubbles: GridTargetSample[],
+  lowLightBoost = false
+): Point2D {
+  if (bubbles.length === 0) return { x: 0, y: 0 };
+
+  // Identify candidate darkened bubbles at (0,0) with widened probe so only genuine marks drive alignment
+  const scored = bubbles.map((b) => {
+    const pw = estimateLocalPaperWhite(gray, width, height, b.xPx, b.yPx, b.radiusPx);
+    let bestProbe = 0;
+    const probeStep = Math.max(2, Math.round(b.radiusPx * 0.45));
+    for (const [ox, oy] of [
+      [0, 0],
+      [-probeStep, 0],
+      [probeStep, 0],
+      [0, -probeStep],
+      [0, probeStep],
+    ]) {
+      const s = measureBubbleAtCenter(
+        gray,
+        width,
+        height,
+        b.xPx + ox,
+        b.yPx + oy,
+        Math.max(2.2, b.radiusPx * 0.62),
+        pw,
+        lowLightBoost
+      );
+      if (s > bestProbe) bestProbe = s;
+    }
+    return { b, pw, bestProbe };
+  });
+
+  const active = scored
+    .filter((item) => item.bestProbe >= 0.34)
+    .sort((a, b) => b.bestProbe - a.bestProbe)
+    .slice(0, 16);
+
+  if (active.length < 3) {
+    return { x: 0, y: 0 };
+  }
+
+  const evalOffset = (dx: number, dy: number): number => {
+    let total = 0;
+    for (const item of active) {
+      total += measureBubbleAtCenter(
+        gray,
+        width,
+        height,
+        item.b.xPx + dx,
+        item.b.yPx + dy,
+        Math.max(2.2, item.b.radiusPx * 0.66),
+        item.pw,
+        lowLightBoost
+      );
+    }
+    return total / active.length;
+  };
+
+  let bestDx = 0;
+  let bestDy = 0;
+  let bestVal = evalOffset(0, 0);
+
+  for (let dy = -5; dy <= 5; dy += 2) {
+    for (let dx = -5; dx <= 5; dx += 2) {
+      if (dx === 0 && dy === 0) continue;
+      const val = evalOffset(dx, dy);
+      if (val > bestVal + 0.015) {
+        bestVal = val;
+        bestDx = dx;
+        bestDy = dy;
+      }
+    }
+  }
+
+  // Refine +/- 1px around coarse optimum
+  const baseDx = bestDx;
+  const baseDy = bestDy;
+  for (let dy = baseDy - 1; dy <= baseDy + 1; dy++) {
+    for (let dx = baseDx - 1; dx <= baseDx + 1; dx++) {
+      if (dx < -5 || dx > 5 || dy < -5 || dy > 5) continue;
+      const val = evalOffset(dx, dy);
+      if (val > bestVal + 0.006) {
+        bestVal = val;
+        bestDx = dx;
+        bestDy = dy;
+      }
+    }
+  }
+
+  return { x: bestDx, y: bestDy };
+}
+
+function isBubbleFilledWithBaseline(
+  fillRatio: number,
+  emptyBaseline: number,
+  effectiveSens: number
+): boolean {
+  if (fillRatio < effectiveSens) return false;
+  const minDelta = Math.max(0.11, effectiveSens * 0.4);
+  const strongAbsolute = Math.max(0.58, effectiveSens + 0.24);
+  return fillRatio - emptyBaseline >= minDelta || fillRatio >= strongAbsolute;
 }
 
 export function processCanonicalOrRawRgba(
@@ -517,15 +739,31 @@ export function processCanonicalOrRawRgba(
     paperSize
   );
 
+  // Calibrate per-block grid micro-offsets to absorb real camera lens warp & paper curl
+  const nisnGridTargets: GridTargetSample[] = spec.nisnColumns.flatMap((col) =>
+    col.bubbles.map((b) => ({
+      xPx: b.xMm * CANONICAL_PX_PER_MM,
+      yPx: b.yMm * CANONICAL_PX_PER_MM,
+      radiusPx: b.radiusMm * CANONICAL_PX_PER_MM,
+    }))
+  );
+  const nisnOffset = estimateBlockGridOffset(
+    gray,
+    canonicalWidth,
+    canonicalHeight,
+    nisnGridTargets,
+    lowLightBoost
+  );
+
   const nisnDigits: string[] = [];
   const nisnFillSamples: OmrBubbleSample[][] = [];
   let totalReadStrength = 0;
   let totalReadItems = 0;
 
   for (const col of spec.nisnColumns) {
-    const colSamples: OmrBubbleSample[] = col.bubbles.map((b) => {
-      const xPx = b.xMm * CANONICAL_PX_PER_MM;
-      const yPx = b.yMm * CANONICAL_PX_PER_MM;
+    const rawSamples = col.bubbles.map((b) => {
+      const xPx = b.xMm * CANONICAL_PX_PER_MM + nisnOffset.x;
+      const yPx = b.yMm * CANONICAL_PX_PER_MM + nisnOffset.y;
       const radiusPx = b.radiusMm * CANONICAL_PX_PER_MM;
       const fillRatio = measureBubbleFillRatio(
         gray,
@@ -543,20 +781,27 @@ export function processCanonicalOrRawRgba(
         yPx,
         radiusPx,
         fillRatio,
-        isFilled: fillRatio >= effectiveSens,
       };
     });
+
+    const sortedRatios = rawSamples.map((s) => s.fillRatio).sort((a, b) => a - b);
+    const colEmptyBaseline = sortedRatios[Math.min(2, sortedRatios.length - 1)] ?? 0;
+
+    const colSamples: OmrBubbleSample[] = rawSamples.map((s) => ({
+      ...s,
+      isFilled: isBubbleFilledWithBaseline(s.fillRatio, colEmptyBaseline, effectiveSens),
+    }));
 
     nisnFillSamples.push(colSamples);
     const filled = colSamples.filter((s) => s.isFilled);
     if (filled.length === 1) {
       nisnDigits.push(filled[0].label);
-      totalReadStrength += Math.min(1, filled[0].fillRatio / 0.72);
+      totalReadStrength += Math.min(1, filled[0].fillRatio / 0.68);
       totalReadItems++;
     } else if (filled.length > 1) {
       const sorted = [...filled].sort((a, b) => b.fillRatio - a.fillRatio);
       nisnDigits.push(sorted[0].label);
-      totalReadStrength += 0.7;
+      totalReadStrength += 0.72;
       totalReadItems++;
     } else {
       nisnDigits.push('?');
@@ -567,9 +812,9 @@ export function processCanonicalOrRawRgba(
 
   let packageCode: PackageCode = 'A';
   if (exam.packageMode === 'multi') {
-    let bestPkgFill = 0;
-    for (const pkg of spec.packageBubbles) {
-      const ratio = measureBubbleFillRatio(
+    const pkgScores = spec.packageBubbles.map((pkg) => ({
+      code: pkg.code,
+      ratio: measureBubbleFillRatio(
         gray,
         integral,
         canonicalWidth,
@@ -578,21 +823,49 @@ export function processCanonicalOrRawRgba(
         pkg.yMm * CANONICAL_PX_PER_MM,
         pkg.radiusMm * CANONICAL_PX_PER_MM,
         lowLightBoost
-      );
-      if (ratio >= effectiveSens && ratio > bestPkgFill) {
-        bestPkgFill = ratio;
-        packageCode = pkg.code;
+      ),
+    }));
+    const sortedPkg = [...pkgScores].sort((a, b) => a.ratio - b.ratio);
+    const pkgBaseline = sortedPkg[0]?.ratio ?? 0;
+    let bestPkgFill = 0;
+    for (const item of pkgScores) {
+      if (
+        isBubbleFilledWithBaseline(item.ratio, pkgBaseline, effectiveSens) &&
+        item.ratio > bestPkgFill
+      ) {
+        bestPkgFill = item.ratio;
+        packageCode = item.code;
       }
     }
+  }
+
+  // Calibrate offset per answer column separately to handle regional curvature
+  const rowsPerCol = Math.ceil(spec.answerRows.length / spec.columnsCount);
+  const colOffsets: Point2D[] = [];
+  for (let colIdx = 0; colIdx < spec.columnsCount; colIdx++) {
+    const colRows = spec.answerRows.slice(colIdx * rowsPerCol, (colIdx + 1) * rowsPerCol);
+    const colTargets: GridTargetSample[] = colRows.flatMap((row) =>
+      row.bubbles.map((b) => ({
+        xPx: b.xMm * CANONICAL_PX_PER_MM,
+        yPx: b.yMm * CANONICAL_PX_PER_MM,
+        radiusPx: b.radiusMm * CANONICAL_PX_PER_MM,
+      }))
+    );
+    colOffsets.push(
+      estimateBlockGridOffset(gray, canonicalWidth, canonicalHeight, colTargets, lowLightBoost)
+    );
   }
 
   const answers: BubbleReadState[] = [];
   const answerSamples: OmrBubbleSample[][] = [];
 
-  for (const row of spec.answerRows) {
-    const rowSamples: OmrBubbleSample[] = row.bubbles.map((b) => {
-      const xPx = b.xMm * CANONICAL_PX_PER_MM;
-      const yPx = b.yMm * CANONICAL_PX_PER_MM;
+  spec.answerRows.forEach((row, rIdx) => {
+    const colIdx = Math.floor(rIdx / rowsPerCol);
+    const offset = colOffsets[colIdx] ?? { x: 0, y: 0 };
+
+    const rawSamples = row.bubbles.map((b) => {
+      const xPx = b.xMm * CANONICAL_PX_PER_MM + offset.x;
+      const yPx = b.yMm * CANONICAL_PX_PER_MM + offset.y;
       const radiusPx = b.radiusMm * CANONICAL_PX_PER_MM;
       const fillRatio = measureBubbleFillRatio(
         gray,
@@ -610,37 +883,49 @@ export function processCanonicalOrRawRgba(
         yPx,
         radiusPx,
         fillRatio,
-        isFilled: fillRatio >= effectiveSens,
       };
     });
+
+    const sortedRatios = rawSamples.map((s) => s.fillRatio).sort((a, b) => a - b);
+    const rowEmptyBaseline =
+      sortedRatios.length >= 4
+        ? (sortedRatios[0] + sortedRatios[1]) / 2
+        : sortedRatios[0] ?? 0;
+
+    const rowSamples: OmrBubbleSample[] = rawSamples.map((s) => ({
+      ...s,
+      isFilled: isBubbleFilledWithBaseline(s.fillRatio, rowEmptyBaseline, effectiveSens),
+    }));
 
     answerSamples.push(rowSamples);
     const filled = rowSamples.filter((s) => s.isFilled);
     if (filled.length === 0) {
       answers.push('KOSONG');
-      totalReadStrength += 0.7;
+      totalReadStrength += 0.72;
       totalReadItems++;
     } else if (filled.length === 1) {
       answers.push(filled[0].label as AnswerLetter);
-      totalReadStrength += Math.min(1, filled[0].fillRatio / 0.7);
+      totalReadStrength += Math.min(1, filled[0].fillRatio / 0.66);
       totalReadItems++;
     } else {
       const sorted = [...filled].sort((a, b) => b.fillRatio - a.fillRatio);
-      if (sorted[0].fillRatio - sorted[1].fillRatio >= Math.max(0.24, effectiveSens * 0.65)) {
+      const leadMargin = sorted[0].fillRatio - sorted[1].fillRatio;
+      if (leadMargin >= Math.max(0.22, effectiveSens * 0.62) && sorted[1].fillRatio < 0.55) {
         answers.push(sorted[0].label as AnswerLetter);
         totalReadStrength += 0.88;
       } else {
         answers.push('GANDA');
-        totalReadStrength += 0.55;
+        totalReadStrength += 0.58;
       }
       totalReadItems++;
     }
-  }
+  });
 
-  const confidence =
+  const rawConfidence =
     totalReadItems > 0
       ? Math.max(55, Math.min(99, Math.round((totalReadStrength / totalReadItems) * 100)))
       : 80;
+  const confidence = anchors.autoDetected ? rawConfidence : Math.min(rawConfidence, 68);
 
   return {
     success: true,
@@ -679,7 +964,7 @@ export function processImageSourceInBrowser(
         ? source.naturalHeight || source.height
         : source.height;
 
-  const maxDim = 1500;
+  const maxDim = 1800;
   const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
   const workW = Math.max(100, Math.round(srcW * scale));
   const workH = Math.max(100, Math.round(srcH * scale));

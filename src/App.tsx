@@ -30,26 +30,25 @@ import { SplashScreen } from './components/SplashScreen';
 import { DEFAULT_APPEARANCE } from './data/seedData';
 import { googleSignIn, initAuth, logoutFirebase } from './lib/firebase';
 import {
-  SyncScope,
-  deleteExamFromScope,
-  deleteScanResultFromScope,
-  deleteStudentFromScope,
-  deleteStudentsBatchFromScope,
-  deleteTeacherFromScope,
-  ensureScopeMeta,
-  loadScopeFromFirestore,
+  BOOTSTRAP_ADMIN_EMAIL,
+  HybridSyncScope,
+  deleteExamFromHybridCloud,
+  deleteScanResultFromHybridCloud,
+  deleteStudentsFromHybridCloud,
+  deleteTeacherFromHybridCloud,
+  fetchHybridCloudData,
   normalizeEmailKey,
-  resolveActiveScope,
-  saveAppearanceToScope,
-  saveExamToScope,
-  saveScanResultToScope,
-  saveSheetLinkToScope,
-  saveStudentToScope,
-  saveStudentsBatchToScope,
-  saveTeacherToScope,
-  subscribeToCloudScope,
-  syncAllToScope,
-} from './services/firestoreSync';
+  pushAllToHybridCloud,
+  saveAppearanceToHybridCloud,
+  saveExamToHybridCloud,
+  saveScanResultToHybridCloud,
+  saveSheetLinkToHybridCloud,
+  saveStudentToHybridCloud,
+  saveStudentsBatchToHybridCloud,
+  saveTeacherToHybridCloud,
+  saveWorkspaceToHybridCloud,
+  subscribeToGlobalSyncSignal,
+} from './services/hybridSync';
 import {
   ActivityLog,
   AppDatabase,
@@ -63,6 +62,7 @@ import {
   UserAccount,
 } from './types/omr';
 import { applyAppearanceToDocument } from './utils/appearanceHelpers';
+import { mergeHybridPayload } from './utils/hybridMerge';
 import {
   loadDatabaseSafely,
   loadSessionSafely,
@@ -105,14 +105,17 @@ export default function App() {
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [syncScope, setSyncScope] = useState<SyncScope | null>(null);
+  const [syncScope, setSyncScope] = useState<HybridSyncScope | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
 
   const dbRef = useRef(db);
   dbRef.current = db;
-  const syncScopeRef = useRef<SyncScope | null>(syncScope);
+  const firebaseUserRef = useRef<User | null>(firebaseUser);
+  firebaseUserRef.current = firebaseUser;
+  const syncScopeRef = useRef<HybridSyncScope | null>(syncScope);
   syncScopeRef.current = syncScope;
+  const lastSyncTimeRef = useRef<string | null>(null);
   const appearanceTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -137,18 +140,24 @@ export default function App() {
     });
   }, []);
 
+  const createActivityEntry = (
+    actor: Pick<AuthSession, 'fullName' | 'role'>,
+    description: string
+  ): ActivityLog => ({
+    id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    actorName: actor.fullName,
+    actorRole: actor.role,
+    description,
+    timestamp: new Date().toISOString(),
+  });
+
   const appendActivity = (
     prev: AppDatabase,
     actor: Pick<AuthSession, 'fullName' | 'role'>,
-    description: string
+    description: string,
+    precreatedEntry?: ActivityLog
   ): ActivityLog[] => {
-    const entry: ActivityLog = {
-      id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      actorName: actor.fullName,
-      actorRole: actor.role,
-      description,
-      timestamp: new Date().toISOString(),
-    };
+    const entry = precreatedEntry ?? createActivityEntry(actor, description);
     return [entry, ...prev.activities].slice(0, 40);
   };
 
@@ -168,40 +177,34 @@ export default function App() {
         window.clearTimeout(appearanceTimerRef.current);
       }
       appearanceTimerRef.current = window.setTimeout(() => {
-        const activeScope = syncScopeRef.current;
-        if (activeScope) {
-          void saveAppearanceToScope(
-            activeScope,
+        const activeUser = firebaseUserRef.current;
+        if (activeUser) {
+          void saveAppearanceToHybridCloud(
+            activeUser,
             dbRef.current.schoolSettings,
             nextAppearance
-          ).catch((err) => console.error('Firestore appearance sync error:', err));
+          ).catch((err) => console.error('Hybrid appearance sync error:', err));
         }
       }, 900);
     },
     [updateDatabase]
   );
 
-  // Automatic real-time cloud subscription & cross-device login restoration
+  // Automatic Hybrid real-time sync (Cloud SQL PostgreSQL + Firestore signal) & cross-device login restoration
   useEffect(() => {
     if (!authReady) return;
     if (!firebaseUser) {
       setSyncScope(null);
+      lastSyncTimeRef.current = null;
       return;
     }
 
     let cancelled = false;
-    let unsubCloud: (() => void) | undefined;
+    let unsubSignal: (() => void) | undefined;
+    let pullInFlight = false;
+    let pendingPull = false;
 
-    const startRealtimeSync = async () => {
-      const scope = await resolveActiveScope(
-        firebaseUser.uid,
-        firebaseUser.email,
-        firebaseUser.emailVerified
-      );
-      if (cancelled) return;
-      setSyncScope(scope);
-
-      // Automatically enter portal when persisted Firebase session is active (no manual re-login)
+    const restoreAutoSession = (resolvedScope: HybridSyncScope) => {
       setSession((prevSession) => {
         if (prevSession) return prevSession;
         const currentDb = dbRef.current;
@@ -214,7 +217,7 @@ export default function App() {
         const matchedUser =
           matchedByGoogle ??
           currentDb.users.find(
-            (u) => u.isActive && (scope.isAdmin ? u.role === 'admin' : u.role === 'guru')
+            (u) => u.isActive && (resolvedScope.isAdmin ? u.role === 'admin' : u.role === 'guru')
           ) ??
           currentDb.users[0];
 
@@ -222,7 +225,7 @@ export default function App() {
         const autoSession: AuthSession = {
           userId: matchedUser.id,
           username: firebaseUser.email ?? matchedUser.username,
-          role: scope.isAdmin ? 'admin' : matchedUser.role,
+          role: resolvedScope.isAdmin ? 'admin' : matchedUser.role,
           fullName: firebaseUser.displayName || matchedUser.fullName,
           nip: matchedUser.nip,
           loggedInAt: new Date().toISOString(),
@@ -230,93 +233,88 @@ export default function App() {
         saveSessionSafely(autoSession);
         return autoSession;
       });
+    };
 
-      let cloudHasWorkspace = false;
+    const runIncrementalPull = async () => {
+      if (cancelled) return;
+      if (pullInFlight) {
+        pendingPull = true;
+        return;
+      }
+      pullInFlight = true;
       try {
-        const existing = await loadScopeFromFirestore(scope);
-        if (cancelled) return;
-        cloudHasWorkspace = existing.hasWorkspace;
-        if (!existing.hasWorkspace && (scope.kind === 'workspace' || scope.isAdmin)) {
-          await syncAllToScope(scope, dbRef.current);
-          cloudHasWorkspace = true;
-        }
+        do {
+          pendingPull = false;
+          const delta = await fetchHybridCloudData(firebaseUser, lastSyncTimeRef.current);
+          if (cancelled || !delta.configured || !delta.data) break;
+          updateDatabase((prev) => mergeHybridPayload(prev, delta.data!));
+          lastSyncTimeRef.current = delta.data.serverTime;
+        } while (pendingPull && !cancelled);
       } catch (err) {
-        console.error('Initial cloud sync check warning:', err);
+        console.warn('Hybrid incremental sync warning:', err);
+      } finally {
+        pullInFlight = false;
+      }
+    };
+
+    const startHybridSync = async () => {
+      const emailLower = normalizeEmailKey(firebaseUser.email);
+      const fallbackScope: HybridSyncScope = {
+        kind: emailLower === BOOTSTRAP_ADMIN_EMAIL ? 'school' : 'workspace',
+        isAdmin: emailLower === BOOTSTRAP_ADMIN_EMAIL || firebaseUser.emailVerified === true,
+      };
+
+      try {
+        const initial = await fetchHybridCloudData(firebaseUser);
+        if (cancelled) return;
+
+        if (!initial.configured || !initial.data) {
+          setSyncScope(fallbackScope);
+          restoreAutoSession(fallbackScope);
+          return;
+        }
+
+        const resolvedScope: HybridSyncScope = initial.data.scope ?? fallbackScope;
+        setSyncScope(resolvedScope);
+
+        if (
+          !initial.data.hasWorkspace &&
+          (resolvedScope.kind === 'workspace' || resolvedScope.isAdmin)
+        ) {
+          const pushRes = await pushAllToHybridCloud(firebaseUser, dbRef.current);
+          if (cancelled) return;
+          lastSyncTimeRef.current = pushRes.serverTime ?? initial.data.serverTime;
+        } else {
+          updateDatabase((prev) => mergeHybridPayload(prev, initial.data!));
+          lastSyncTimeRef.current = initial.data.serverTime;
+        }
+
+        restoreAutoSession(resolvedScope);
+      } catch (err) {
+        console.error('Initial hybrid cloud sync warning:', err);
+        if (!cancelled) {
+          setSyncScope(fallbackScope);
+          restoreAutoSession(fallbackScope);
+        }
       }
 
       if (cancelled) return;
 
-      unsubCloud = subscribeToCloudScope(scope, {
-        onWorkspaceMeta: (meta) => {
-          if (!meta.exists) return;
-          cloudHasWorkspace = true;
-          updateDatabase((prev) => ({
-            ...prev,
-            schoolSettings: meta.schoolSettings
-              ? { ...prev.schoolSettings, ...meta.schoolSettings }
-              : prev.schoolSettings,
-            appearance: meta.appearance
-              ? {
-                  ...(prev.appearance ?? DEFAULT_APPEARANCE),
-                  ...meta.appearance,
-                  customBackgroundImageDataUrl:
-                    prev.appearance?.customBackgroundImageDataUrl,
-                }
-              : prev.appearance,
-          }));
-        },
-        onTeachers: (cloudTeachers) => {
-          if (!cloudHasWorkspace && cloudTeachers.length === 0) return;
-          updateDatabase((prev) => {
-            const localById = new Map(prev.users.map((u) => [u.id, u]));
-            const merged = cloudTeachers.map((ct) => {
-              const local = localById.get(ct.id);
-              return {
-                ...ct,
-                password: local?.password || (ct.role === 'admin' ? 'admin123' : 'guru123'),
-                createdAt: local?.createdAt || ct.createdAt,
-              };
-            });
-            const hasAdmin = merged.some((u) => u.role === 'admin');
-            const fallbackAdmin = prev.users.find((u) => u.role === 'admin');
-            return {
-              ...prev,
-              users: hasAdmin || !fallbackAdmin ? merged : [fallbackAdmin, ...merged],
-            };
-          });
-        },
-        onStudents: (cloudStudents) => {
-          if (!cloudHasWorkspace && cloudStudents.length === 0) return;
-          updateDatabase((prev) => ({
-            ...prev,
-            students: cloudStudents,
-          }));
-        },
-        onExams: (cloudExams) => {
-          if (!cloudHasWorkspace && cloudExams.length === 0) return;
-          updateDatabase((prev) => ({
-            ...prev,
-            exams: cloudExams,
-          }));
-        },
-        onScanResults: (cloudResults) => {
-          if (!cloudHasWorkspace && cloudResults.length === 0) return;
-          updateDatabase((prev) => ({
-            ...prev,
-            scanResults: cloudResults,
-          }));
+      unsubSignal = subscribeToGlobalSyncSignal({
+        onRemoteChange: () => {
+          void runIncrementalPull();
         },
         onError: (msg) => {
-          console.warn('Cloud real-time listener notice:', msg);
+          console.warn('Firestore sync signal listener notice:', msg);
         },
       });
     };
 
-    void startRealtimeSync();
+    void startHybridSync();
 
     return () => {
       cancelled = true;
-      if (unsubCloud) unsubCloud();
+      if (unsubSignal) unsubSignal();
     };
   }, [authReady, firebaseUser, updateDatabase]);
 
@@ -372,64 +370,23 @@ export default function App() {
     setOpenCreateExam(false);
   };
 
-  const applyCloudLoad = useCallback(
-    async (scope: SyncScope) => {
-      const cloud = await loadScopeFromFirestore(scope);
-      if (!cloud.hasWorkspace) return false;
-      updateDatabase((prev) => {
-        const localById = new Map(prev.users.map((u) => [u.id, u]));
-        const mergedUsers =
-          cloud.teachers.length > 0
-            ? cloud.teachers.map((ct) => {
-                const local = localById.get(ct.id);
-                return {
-                  ...ct,
-                  password: local?.password || (ct.role === 'admin' ? 'admin123' : 'guru123'),
-                  createdAt: local?.createdAt || ct.createdAt,
-                };
-              })
-            : prev.users;
-        return {
-          ...prev,
-          users: mergedUsers,
-          schoolSettings: cloud.schoolSettings
-            ? { ...prev.schoolSettings, ...cloud.schoolSettings }
-            : prev.schoolSettings,
-          appearance: cloud.appearance
-            ? {
-                ...(prev.appearance ?? DEFAULT_APPEARANCE),
-                ...cloud.appearance,
-                customBackgroundImageDataUrl:
-                  prev.appearance?.customBackgroundImageDataUrl,
-              }
-            : prev.appearance,
-          students: cloud.students,
-          exams: cloud.exams,
-          scanResults: cloud.scanResults,
-        };
-      });
-      return true;
-    },
-    [updateDatabase]
-  );
-
   const handleGoogleLogin = async () => {
     const { user } = await googleSignIn();
-    const scope = await resolveActiveScope(user.uid, user.email, user.emailVerified);
     const emailLower = normalizeEmailKey(user.email);
+    const isBootstrapAdmin = emailLower === BOOTSTRAP_ADMIN_EMAIL;
     const matchedByGoogle = emailLower
       ? db.users.find((u) => u.isActive && normalizeEmailKey(u.googleEmail) === emailLower)
       : undefined;
     const matchedUser =
       matchedByGoogle ??
-      db.users.find((u) => u.isActive && (scope.isAdmin ? u.role === 'admin' : u.role === 'guru')) ??
+      db.users.find((u) => u.isActive && (isBootstrapAdmin ? u.role === 'admin' : u.role === 'guru')) ??
       db.users[0];
 
     if (matchedUser) {
       const displaySession: AuthSession = {
         userId: matchedUser.id,
         username: user.email ?? matchedUser.username,
-        role: scope.isAdmin ? 'admin' : matchedUser.role,
+        role: isBootstrapAdmin ? 'admin' : matchedUser.role,
         fullName: user.displayName || matchedUser.fullName,
         nip: matchedUser.nip,
         loggedInAt: new Date().toISOString(),
@@ -441,7 +398,6 @@ export default function App() {
       setOpenCreateExam(false);
     }
 
-    setSyncScope(scope);
     setFirebaseUser(user);
   };
 
@@ -464,13 +420,19 @@ export default function App() {
     setCloudBusy(true);
     setCloudNotice(null);
     try {
-      const scope =
-        syncScope ??
-        (await resolveActiveScope(firebaseUser.uid, firebaseUser.email, firebaseUser.emailVerified));
-      const count = await syncAllToScope(scope, db);
-      setCloudNotice(`Berhasil menyinkronkan ${count} data ke cloud.`);
+      const res = await pushAllToHybridCloud(firebaseUser, db);
+      if (!res.configured) {
+        setCloudNotice(
+          'Database Cloud SQL PostgreSQL belum dikonfigurasi pada server. Data tetap tersimpan aman di perangkat ini.'
+        );
+      } else {
+        if (res.serverTime) lastSyncTimeRef.current = res.serverTime;
+        setCloudNotice(
+          'Seluruh data berhasil disimpan ke Cloud SQL PostgreSQL dan disiarkan ke perangkat lain.'
+        );
+      }
     } catch (err) {
-      setCloudNotice(err instanceof Error ? err.message : 'Gagal menyimpan data ke cloud.');
+      setCloudNotice(err instanceof Error ? err.message : 'Gagal menyimpan data ke Cloud SQL.');
     } finally {
       setCloudBusy(false);
     }
@@ -481,17 +443,21 @@ export default function App() {
     setCloudBusy(true);
     setCloudNotice(null);
     try {
-      const scope =
-        syncScope ??
-        (await resolveActiveScope(firebaseUser.uid, firebaseUser.email, firebaseUser.emailVerified));
-      const loaded = await applyCloudLoad(scope);
-      setCloudNotice(
-        loaded
-          ? 'Data berhasil dimuat dari cloud.'
-          : 'Belum ada data tersimpan di cloud untuk akun ini.'
-      );
+      const res = await fetchHybridCloudData(firebaseUser);
+      if (!res.configured || !res.data) {
+        setCloudNotice('Database Cloud SQL PostgreSQL belum dikonfigurasi pada server.');
+        return;
+      }
+      if (res.data.scope) setSyncScope(res.data.scope);
+      if (!res.data.hasWorkspace && res.data.students.length === 0 && res.data.teachers.length === 0) {
+        setCloudNotice('Belum ada data tersimpan di Cloud SQL untuk akun ini.');
+        return;
+      }
+      updateDatabase((prev) => mergeHybridPayload(prev, res.data!));
+      lastSyncTimeRef.current = res.data.serverTime;
+      setCloudNotice('Data terbaru berhasil dimuat dari Cloud SQL PostgreSQL.');
     } catch (err) {
-      setCloudNotice(err instanceof Error ? err.message : 'Gagal memuat data dari cloud.');
+      setCloudNotice(err instanceof Error ? err.message : 'Gagal memuat data dari Cloud SQL.');
     } finally {
       setCloudBusy(false);
     }
@@ -515,25 +481,25 @@ export default function App() {
   const handleSaveTeacher = (teacher: UserAccount, isNew: boolean) => {
     if (!session || session.role !== 'admin') return;
     const prevTeacher = dbRef.current.users.find((u) => u.id === teacher.id);
+    const activity = createActivityEntry(
+      session,
+      `${isNew ? 'Menambahkan' : 'Memperbarui'} akun guru ${teacher.fullName}`
+    );
     updateDatabase((prev) => ({
       ...prev,
       users: isNew
         ? [...prev.users, teacher]
         : prev.users.map((u) => (u.id === teacher.id ? teacher : u)),
-      activities: appendActivity(
-        prev,
-        session,
-        `${isNew ? 'Menambahkan' : 'Memperbarui'} akun guru ${teacher.fullName}`
-      ),
+      activities: appendActivity(prev, session, activity.description, activity),
     }));
-    const activeScope = syncScopeRef.current;
-    if (activeScope) {
-      void saveTeacherToScope(
-        activeScope,
-        dbRef.current.schoolSettings,
+    const activeUser = firebaseUserRef.current;
+    if (activeUser) {
+      void saveTeacherToHybridCloud(
+        activeUser,
         teacher,
-        prevTeacher?.googleEmail
-      ).catch((err) => console.error('Firestore teacher sync error:', err));
+        prevTeacher?.googleEmail,
+        activity
+      ).catch((err) => console.error('Hybrid teacher sync error:', err));
     }
   };
 
@@ -550,31 +516,31 @@ export default function App() {
           : prev.activities,
       };
     });
-    const activeScope = syncScopeRef.current;
-    if (activeScope && target) {
-      void deleteTeacherFromScope(activeScope, userId, target.googleEmail).catch((err) =>
-        console.error('Firestore teacher delete error:', err)
+    const activeUser = firebaseUserRef.current;
+    if (activeUser && target) {
+      void deleteTeacherFromHybridCloud(activeUser, userId, target.googleEmail).catch((err) =>
+        console.error('Hybrid teacher delete error:', err)
       );
     }
   };
 
   const handleSaveStudent = (student: StudentRecord, isNew: boolean) => {
     if (!session || session.role !== 'admin') return;
+    const activity = createActivityEntry(
+      session,
+      `${isNew ? 'Menambahkan' : 'Memperbarui'} data siswa ${student.name} (${student.nisn})`
+    );
     updateDatabase((prev) => ({
       ...prev,
       students: isNew
         ? [...prev.students, student]
         : prev.students.map((s) => (s.id === student.id ? student : s)),
-      activities: appendActivity(
-        prev,
-        session,
-        `${isNew ? 'Menambahkan' : 'Memperbarui'} data siswa ${student.name} (${student.nisn})`
-      ),
+      activities: appendActivity(prev, session, activity.description, activity),
     }));
-    const activeScope = syncScopeRef.current;
-    if (activeScope) {
-      void saveStudentToScope(activeScope, dbRef.current.schoolSettings, student).catch((err) =>
-        console.error('Firestore student sync error:', err)
+    const activeUser = firebaseUserRef.current;
+    if (activeUser) {
+      void saveStudentToHybridCloud(activeUser, student, activity).catch((err) =>
+        console.error('Hybrid student sync error:', err)
       );
     }
   };
@@ -584,55 +550,56 @@ export default function App() {
     sheetMeta?: { spreadsheetId: string; title: string; sheetTitle: string }
   ) => {
     if (!session || session.role !== 'admin') return;
+    const mapByNisn = new Map<string, StudentRecord>(
+      dbRef.current.students.map((s) => [s.nisn, s])
+    );
     const upsertedList: StudentRecord[] = [];
-    updateDatabase((prev) => {
-      const mapByNisn = new Map<string, StudentRecord>();
-      for (const s of prev.students) {
-        mapByNisn.set(s.nisn, s);
+    const ts = Date.now();
+    incoming.forEach((item, idx) => {
+      const existing = mapByNisn.get(item.nisn);
+      if (existing) {
+        const updated = { ...existing, ...item };
+        mapByNisn.set(item.nisn, updated);
+        upsertedList.push(updated);
+      } else {
+        const created: StudentRecord = {
+          id: `std-${ts}-${idx}`,
+          ...item,
+        };
+        mapByNisn.set(item.nisn, created);
+        upsertedList.push(created);
       }
-      incoming.forEach((item, idx) => {
-        const existing = mapByNisn.get(item.nisn);
-        if (existing) {
-          const updated = { ...existing, ...item };
-          mapByNisn.set(item.nisn, updated);
-          upsertedList.push(updated);
-        } else {
-          const created = {
-            id: `std-${Date.now()}-${idx}`,
-            ...item,
-          };
-          mapByNisn.set(item.nisn, created);
-          upsertedList.push(created);
-        }
-      });
-      return {
-        ...prev,
-        students: Array.from(mapByNisn.values()),
-        activities: appendActivity(
-          prev,
-          session,
-          sheetMeta
-            ? `Mengimpor ${incoming.length} siswa dari Google Sheets "${sheetMeta.title}"`
-            : `Mengimpor ${incoming.length} data siswa ke Master Data`
-        ),
-      };
     });
-    const activeScope = syncScopeRef.current;
-    if (activeScope) {
+    const nextStudents = Array.from(mapByNisn.values());
+    const activity = createActivityEntry(
+      session,
+      sheetMeta
+        ? `Mengimpor ${incoming.length} siswa dari Google Sheets "${sheetMeta.title}"`
+        : `Mengimpor ${incoming.length} data siswa ke Master Data`
+    );
+
+    updateDatabase((prev) => ({
+      ...prev,
+      students: nextStudents,
+      activities: appendActivity(prev, session, activity.description, activity),
+    }));
+
+    const activeUser = firebaseUserRef.current;
+    if (activeUser) {
       if (sheetMeta) {
-        void saveSheetLinkToScope(activeScope, dbRef.current.schoolSettings, {
+        void saveSheetLinkToHybridCloud(activeUser, {
           id: `link_students_${sheetMeta.spreadsheetId}`,
           spreadsheetId: sheetMeta.spreadsheetId,
           title: sheetMeta.title,
           sheetTitle: sheetMeta.sheetTitle,
           kind: 'students',
-        }).catch((err) => console.error('Firestore sheet link error:', err));
+        }).catch((err) => console.error('Hybrid sheet link error:', err));
       }
-      void saveStudentsBatchToScope(
-        activeScope,
-        dbRef.current.schoolSettings,
-        upsertedList.slice(0, 400)
-      ).catch((err) => console.error('Firestore bulk student sync error:', err));
+      if (upsertedList.length > 0) {
+        void saveStudentsBatchToHybridCloud(activeUser, upsertedList, activity).catch((err) =>
+          console.error('Hybrid bulk student sync error:', err)
+        );
+      }
     }
   };
 
@@ -642,10 +609,10 @@ export default function App() {
       ...prev,
       students: prev.students.filter((s) => s.id !== studentId),
     }));
-    const activeScope = syncScopeRef.current;
-    if (activeScope) {
-      void deleteStudentFromScope(activeScope, studentId).catch((err) =>
-        console.error('Firestore student delete error:', err)
+    const activeUser = firebaseUserRef.current;
+    if (activeUser) {
+      void deleteStudentsFromHybridCloud(activeUser, [studentId]).catch((err) =>
+        console.error('Hybrid student delete error:', err)
       );
     }
   };
@@ -657,6 +624,12 @@ export default function App() {
   ) => {
     if (!session || session.role !== 'admin') return;
     const affected = dbRef.current.students.filter((s) => s.className === sourceClass);
+    const activity = createActivityEntry(
+      session,
+      action === 'delete'
+        ? `Menghapus seluruh siswa di kelas ${sourceClass}`
+        : `Memindahkan siswa kelas ${sourceClass} ke ${targetClass}`
+    );
     updateDatabase((prev) => ({
       ...prev,
       students:
@@ -667,43 +640,44 @@ export default function App() {
                 ? { ...s, className: targetClass }
                 : s
             ),
-      activities: appendActivity(
-        prev,
-        session,
-        action === 'delete'
-          ? `Menghapus seluruh siswa di kelas ${sourceClass}`
-          : `Memindahkan siswa kelas ${sourceClass} ke ${targetClass}`
-      ),
+      activities: appendActivity(prev, session, activity.description, activity),
     }));
-    const activeScope = syncScopeRef.current;
-    if (activeScope && affected.length > 0) {
+    const activeUser = firebaseUserRef.current;
+    if (activeUser && affected.length > 0) {
       if (action === 'delete') {
-        void deleteStudentsBatchFromScope(
-          activeScope,
+        void deleteStudentsFromHybridCloud(
+          activeUser,
           affected.map((s) => s.id)
-        ).catch((err) => console.error('Firestore class delete error:', err));
+        ).catch((err) => console.error('Hybrid class delete error:', err));
       } else if (targetClass) {
-        void saveStudentsBatchToScope(
-          activeScope,
-          dbRef.current.schoolSettings,
-          affected.map((s) => ({ ...s, className: targetClass }))
-        ).catch((err) => console.error('Firestore class promote error:', err));
+        void saveStudentsBatchToHybridCloud(
+          activeUser,
+          affected.map((s) => ({ ...s, className: targetClass })),
+          activity
+        ).catch((err) => console.error('Hybrid class promote error:', err));
       }
     }
   };
 
   const handleSaveSchoolSettings = (updated: SchoolSettings) => {
     if (!session || session.role !== 'admin') return;
+    const activity = createActivityEntry(
+      session,
+      'Memperbarui identitas sekolah dan kalibrasi sistem'
+    );
     updateDatabase((prev) => ({
       ...prev,
       schoolSettings: updated,
-      activities: appendActivity(prev, session, 'Memperbarui identitas sekolah dan kalibrasi sistem'),
+      activities: appendActivity(prev, session, activity.description, activity),
     }));
-    const activeScope = syncScopeRef.current;
-    if (activeScope) {
-      void ensureScopeMeta(activeScope, updated, dbRef.current.appearance).catch((err) =>
-        console.error('Firestore school settings sync error:', err)
-      );
+    const activeUser = firebaseUserRef.current;
+    if (activeUser) {
+      void saveWorkspaceToHybridCloud(
+        activeUser,
+        updated,
+        dbRef.current.appearance,
+        activity
+      ).catch((err) => console.error('Hybrid school settings sync error:', err));
     }
   };
 
@@ -724,14 +698,13 @@ export default function App() {
     setSession(updatedSession);
     saveSessionSafely(updatedSession);
 
-    const activeScope = syncScopeRef.current;
-    if (activeScope && currentUser) {
-      void saveTeacherToScope(
-        activeScope,
-        dbRef.current.schoolSettings,
+    const activeUser = firebaseUserRef.current;
+    if (activeUser && currentUser) {
+      void saveTeacherToHybridCloud(
+        activeUser,
         { ...currentUser, username, password, fullName },
         currentUser.googleEmail
-      ).catch((err) => console.error('Firestore admin credentials sync error:', err));
+      ).catch((err) => console.error('Hybrid admin credentials sync error:', err));
     }
   };
 
@@ -739,10 +712,10 @@ export default function App() {
     saveDatabaseSafely(nextDb);
     setDb(nextDb);
     setSelectedExamId(nextDb.exams[0]?.id ?? '');
-    const activeScope = syncScopeRef.current;
-    if (activeScope) {
-      void syncAllToScope(activeScope, nextDb).catch((err) =>
-        console.error('Firestore restore sync error:', err)
+    const activeUser = firebaseUserRef.current;
+    if (activeUser) {
+      void pushAllToHybridCloud(activeUser, nextDb).catch((err) =>
+        console.error('Hybrid restore sync error:', err)
       );
     }
   };
@@ -757,50 +730,48 @@ export default function App() {
   // Guru Handlers
   const handleSaveExam = (exam: ExamConfig, isNew: boolean) => {
     if (!session || session.role !== 'guru') return;
+    const activity = createActivityEntry(
+      session,
+      `${isNew ? 'Membuat' : 'Memperbarui'} ujian ${exam.name} (${exam.subject})`
+    );
     updateDatabase((prev) => ({
       ...prev,
       exams: isNew
         ? [exam, ...prev.exams]
         : prev.exams.map((e) => (e.id === exam.id ? exam : e)),
-      activities: appendActivity(
-        prev,
-        session,
-        `${isNew ? 'Membuat' : 'Memperbarui'} ujian ${exam.name} (${exam.subject})`
-      ),
+      activities: appendActivity(prev, session, activity.description, activity),
     }));
     setSelectedExamId(exam.id);
     setOpenCreateExam(false);
-    const activeScope = syncScopeRef.current;
-    if (activeScope) {
-      void saveExamToScope(activeScope, dbRef.current.schoolSettings, exam).catch((err) =>
-        console.error('Firestore exam sync error:', err)
+    const activeUser = firebaseUserRef.current;
+    if (activeUser) {
+      void saveExamToHybridCloud(activeUser, exam, activity).catch((err) =>
+        console.error('Hybrid exam sync error:', err)
       );
     }
   };
 
   const handleDeleteExam = (examId: string) => {
     if (!session || session.role !== 'guru') return;
-    const relatedResults = dbRef.current.scanResults.filter((r) => r.examId === examId);
     updateDatabase((prev) => ({
       ...prev,
       exams: prev.exams.filter((e) => e.id !== examId),
       scanResults: prev.scanResults.filter((r) => r.examId !== examId),
     }));
-    const activeScope = syncScopeRef.current;
-    if (activeScope) {
-      void deleteExamFromScope(activeScope, examId).catch((err) =>
-        console.error('Firestore exam delete error:', err)
+    const activeUser = firebaseUserRef.current;
+    if (activeUser) {
+      void deleteExamFromHybridCloud(activeUser, examId).catch((err) =>
+        console.error('Hybrid exam delete error:', err)
       );
-      relatedResults.forEach((r) => {
-        void deleteScanResultFromScope(activeScope, r.id).catch((err) =>
-          console.error('Firestore cascade scan delete error:', err)
-        );
-      });
     }
   };
 
   const handleSaveScanResult = (result: ScanResult, replaceExistingId?: string) => {
     if (!session || session.role !== 'guru') return;
+    const activity = createActivityEntry(
+      session,
+      `Memindai LJK ${result.studentName} (${result.nisn}) — Nilai ${result.finalScore}`
+    );
     updateDatabase((prev) => {
       const nextResults = replaceExistingId
         ? prev.scanResults.map((r) => (r.id === replaceExistingId ? result : r))
@@ -808,22 +779,14 @@ export default function App() {
       return {
         ...prev,
         scanResults: nextResults,
-        activities: appendActivity(
-          prev,
-          session,
-          `Memindai LJK ${result.studentName} (${result.nisn}) — Nilai ${result.finalScore}`
-        ),
+        activities: appendActivity(prev, session, activity.description, activity),
       };
     });
-    const activeScope = syncScopeRef.current;
-    if (activeScope) {
-      const parentExam = dbRef.current.exams.find((e) => e.id === result.examId);
-      void saveScanResultToScope(
-        activeScope,
-        dbRef.current.schoolSettings,
-        parentExam,
-        result
-      ).catch((err) => console.error('Firestore scan result sync error:', err));
+    const activeUser = firebaseUserRef.current;
+    if (activeUser) {
+      void saveScanResultToHybridCloud(activeUser, result, activity).catch((err) =>
+        console.error('Hybrid scan result sync error:', err)
+      );
     }
   };
 
@@ -833,10 +796,10 @@ export default function App() {
       ...prev,
       scanResults: prev.scanResults.filter((r) => r.id !== resultId),
     }));
-    const activeScope = syncScopeRef.current;
-    if (activeScope) {
-      void deleteScanResultFromScope(activeScope, resultId).catch((err) =>
-        console.error('Firestore scan delete error:', err)
+    const activeUser = firebaseUserRef.current;
+    if (activeUser) {
+      void deleteScanResultFromHybridCloud(activeUser, resultId).catch((err) =>
+        console.error('Hybrid scan delete error:', err)
       );
     }
   };
@@ -845,26 +808,29 @@ export default function App() {
     examId: string,
     meta: { spreadsheetId: string; spreadsheetUrl: string; title: string }
   ) => {
-    if (session) {
+    const activity = session
+      ? createActivityEntry(session, `Mengirim rekap nilai ke Google Sheets "${meta.title}"`)
+      : undefined;
+    if (session && activity) {
       updateDatabase((prev) => ({
         ...prev,
-        activities: appendActivity(
-          prev,
-          session,
-          `Mengirim rekap nilai ke Google Sheets "${meta.title}"`
-        ),
+        activities: appendActivity(prev, session, activity.description, activity),
       }));
     }
-    const activeScope = syncScopeRef.current;
-    if (activeScope) {
-      void saveSheetLinkToScope(activeScope, dbRef.current.schoolSettings, {
-        id: `link_results_${meta.spreadsheetId}`,
-        spreadsheetId: meta.spreadsheetId,
-        spreadsheetUrl: meta.spreadsheetUrl,
-        title: meta.title,
-        kind: 'results',
-        examId,
-      }).catch((err) => console.error('Firestore sheet link error:', err));
+    const activeUser = firebaseUserRef.current;
+    if (activeUser) {
+      void saveSheetLinkToHybridCloud(
+        activeUser,
+        {
+          id: `link_results_${meta.spreadsheetId}`,
+          spreadsheetId: meta.spreadsheetId,
+          spreadsheetUrl: meta.spreadsheetUrl,
+          title: meta.title,
+          kind: 'results',
+          examId,
+        },
+        activity
+      ).catch((err) => console.error('Hybrid sheet link error:', err));
     }
   };
 
@@ -1077,13 +1043,11 @@ export default function App() {
                       return e;
                     }),
                   }));
-                  const activeScope = syncScopeRef.current;
-                  if (activeScope && updatedExam) {
-                    void saveExamToScope(
-                      activeScope,
-                      dbRef.current.schoolSettings,
-                      updatedExam
-                    ).catch((err) => console.error('Firestore paper size sync error:', err));
+                  const activeUser = firebaseUserRef.current;
+                  if (activeUser && updatedExam) {
+                    void saveExamToHybridCloud(activeUser, updatedExam).catch((err) =>
+                      console.error('Hybrid paper size sync error:', err)
+                    );
                   }
                 }}
                 school={db.schoolSettings}

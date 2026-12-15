@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialDatabase } from '../data/seedData';
 import { BubbleReadState } from '../types/omr';
+import { buildLjkGeometry } from './ljkLayout';
 import {
   processCanonicalOrRawRgba,
   renderVirtualLjkToRgba,
@@ -107,4 +108,124 @@ test('OMR engine detects answers accurately under dim uneven lighting with lowLi
   assert.equal(result.nisnString, targetNisn);
   assert.deepEqual(result.answers, targetAnswers);
 });
+
+test('OMR engine rejects heavy printed empty-bubble letters and detects 2B shading even next to erased smudges', () => {
+  const db = createInitialDatabase();
+  const exam = { ...db.exams[0], paperSize: 'a4' as const };
+  const targetNisn = '0078901234';
+  const targetAnswers: BubbleReadState[] = [
+    'KOSONG', 'B', 'C', 'KOSONG', 'E',
+    'A', 'D', 'KOSONG', 'GANDA', 'B',
+    'C', 'A', 'D', 'E', 'KOSONG',
+    'B', 'C', 'A', 'D', 'E',
+  ];
+
+  const { rgba, width, height } = renderVirtualLjkToRgba({
+    exam,
+    school: db.schoolSettings,
+    nisn: targetNisn,
+    packageCode: 'A',
+    answers: targetAnswers,
+    withPerspectiveTilt: false,
+  });
+
+  // Draw a thin dark printed cross/letter glyph inside ALL empty bubbles of Q1 & Q4,
+  // and a faint erased smudge inside option 'A' of Q2 (while 'B' is genuinely shaded).
+  const spec = buildLjkGeometry(exam.questionCount, exam.choiceCount, false, 'a4');
+  const pxPerMm = 5;
+
+  const drawDarkDot = (cx: number, cy: number, r: number, val: number) => {
+    for (let dy = -Math.ceil(r); dy <= Math.ceil(r); dy++) {
+      for (let dx = -Math.ceil(r); dx <= Math.ceil(r); dx++) {
+        if (dx * dx + dy * dy <= r * r) {
+          const x = Math.round(cx + dx);
+          const y = Math.round(cy + dy);
+          if (x >= 0 && x < width && y >= 0 && y < height) {
+            const idx = (y * width + x) * 4;
+            rgba[idx] = val;
+            rgba[idx + 1] = val;
+            rgba[idx + 2] = val;
+          }
+        }
+      }
+    }
+  };
+
+  // Simulate printed letter strokes (thin cross lines) inside Q1 & Q4 empty bubbles
+  for (const rowIdx of [0, 3]) {
+    for (const b of spec.answerRows[rowIdx].bubbles) {
+      const cx = b.xMm * pxPerMm;
+      const cy = b.yMm * pxPerMm;
+      for (let t = -4; t <= 4; t++) {
+        drawDarkDot(cx + t, cy, 0.8, 95);
+        drawDarkDot(cx, cy + t, 0.8, 95);
+      }
+    }
+  }
+
+  // Simulate faint erased smudge (light gray ~175) inside Q2 option A while B is filled black
+  const q2A = spec.answerRows[1].bubbles[0];
+  drawDarkDot(q2A.xMm * pxPerMm, q2A.yMm * pxPerMm, q2A.radiusMm * pxPerMm * 0.65, 172);
+
+  // Even at sensitive setting (0.22), empty bubbles with letters stay KOSONG and Q2 picks B cleanly
+  const result = processCanonicalOrRawRgba(rgba, width, height, exam, 0.22);
+  assert.equal(result.nisnString, targetNisn);
+  assert.deepEqual(result.answers, targetAnswers);
+});
+
+test('OMR engine compensates for +4px/+3px sheet grid drift and dark desk corners on Half-A4', () => {
+  const db = createInitialDatabase();
+  const exam = {
+    ...db.exams[0],
+    questionCount: 40 as const,
+    choiceCount: 5 as const,
+    paperSize: 'half_a4' as const,
+    packageMode: 'single' as const,
+  };
+  const targetNisn = '0097745120';
+  const targetAnswers: BubbleReadState[] = Array.from({ length: 40 }, (_, i) =>
+    (['A', 'B', 'C', 'D', 'E'][i % 5]) as BubbleReadState
+  );
+
+  const { rgba, width, height } = renderVirtualLjkToRgba({
+    exam,
+    school: db.schoolSettings,
+    nisn: targetNisn,
+    packageCode: 'A',
+    answers: targetAnswers,
+    withPerspectiveTilt: true,
+  });
+
+  // Add misleading pitch-black clutter right in the outer desk corners (outside paper)
+  for (let y = 0; y < 28; y++) {
+    for (let x = 0; x < 28; x++) {
+      const tlIdx = (y * width + x) * 4;
+      rgba[tlIdx] = 5;
+      rgba[tlIdx + 1] = 5;
+      rgba[tlIdx + 2] = 5;
+      const brIdx = ((height - 1 - y) * width + (width - 1 - x)) * 4;
+      rgba[brIdx] = 5;
+      rgba[brIdx + 1] = 5;
+      rgba[brIdx + 2] = 5;
+    }
+  }
+
+  // Test with anchors intentionally shifted by (+4px, +3px) to simulate lens warp / printer margin drift
+  const detected = processCanonicalOrRawRgba(rgba, width, height, exam, 0.28).anchors;
+  assert.equal(detected.autoDetected, true);
+
+  const driftedAnchors = {
+    tl: { x: detected.tl.x + 4, y: detected.tl.y + 3 },
+    tr: { x: detected.tr.x + 4, y: detected.tr.y + 3 },
+    bl: { x: detected.bl.x + 4, y: detected.bl.y + 3 },
+    br: { x: detected.br.x + 4, y: detected.br.y + 3 },
+    autoDetected: true,
+  };
+
+  const result = processCanonicalOrRawRgba(rgba, width, height, exam, 0.28, driftedAnchors);
+  assert.equal(result.nisnString, targetNisn);
+  assert.deepEqual(result.answers, targetAnswers);
+});
+
+
 

@@ -198,8 +198,8 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: requestedFacing,
-          width: { ideal: 1600 },
-          height: { ideal: 1200 },
+          width: { ideal: 1920 },
+          height: { ideal: 1440 },
         },
         audio: false,
       });
@@ -280,8 +280,8 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
         if (ctx) {
           ctx.drawImage(videoRef.current, 0, 0, fullW, fullH);
           // Evaluate sharpness on downsampled probe
-          const pw = 360;
-          const ph = Math.max(120, Math.round((fullH / Math.max(1, fullW)) * pw));
+          const pw = 480;
+          const ph = Math.max(160, Math.round((fullH / Math.max(1, fullW)) * pw));
           const probe = document.createElement('canvas');
           probe.width = pw;
           probe.height = ph;
@@ -347,8 +347,8 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
     autoCapTimerRef.current = window.setInterval(() => {
       const vid = videoRef.current;
       if (!vid || vid.readyState < 2 || !probeCtx || burstLockRef.current) return;
-      const w = 360;
-      const h = Math.round((vid.videoHeight / Math.max(1, vid.videoWidth)) * w) || 270;
+      const w = 480;
+      const h = Math.round((vid.videoHeight / Math.max(1, vid.videoWidth)) * w) || 360;
       probeCanvas.width = w;
       probeCanvas.height = h;
       probeCtx.drawImage(vid, 0, 0, w, h);
@@ -971,6 +971,18 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
               </div>
             </div>
 
+            {!scanOutput.anchors.autoDetected && (
+              <div
+                role="alert"
+                className="mb-3 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  4 kotak hitam di sudut kertas belum terkunci sempurna. Pastikan seluruh tepi LJK masuk ke dalam bingkai dengan cahaya merata, atau ketuk bulatan di bawah bila ada koreksi.
+                </span>
+              </div>
+            )}
+
             <div className="ljk-paper-surface relative mx-auto max-w-[580px] overflow-hidden rounded-lg border border-slate-300 bg-slate-100">
               <svg
                 viewBox={`0 0 ${scanOutput.canonicalWidth} ${scanOutput.canonicalHeight}`}
@@ -986,11 +998,13 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                 {/* Interactive NISN 10x10 Bubble Overlays */}
                 {spec.nisnColumns.map((col, cIdx) => {
                   const activeDigit = editableNisnDigits[cIdx];
-                  return col.bubbles.map((b) => {
+                  return col.bubbles.map((b, bIdx) => {
+                    const sample = scanOutput.nisnFillSamples[cIdx]?.[bIdx];
                     const isSelected = activeDigit === b.label;
-                    const cx = b.xMm * CANONICAL_PX_PER_MM;
-                    const cy = b.yMm * CANONICAL_PX_PER_MM;
-                    const r = b.radiusMm * CANONICAL_PX_PER_MM * 1.25;
+                    const cx = sample?.xPx ?? b.xMm * CANONICAL_PX_PER_MM;
+                    const cy = sample?.yPx ?? b.yMm * CANONICAL_PX_PER_MM;
+                    const r = (sample?.radiusPx ?? b.radiusMm * CANONICAL_PX_PER_MM) * 1.25;
+                    const pct = sample ? Math.round(sample.fillRatio * 100) : 0;
                     return (
                       <circle
                         key={`nisn-${cIdx}-${b.label}`}
@@ -1003,7 +1017,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                         stroke={isSelected ? '#4338ca' : 'transparent'}
                         strokeWidth={isSelected ? 3 : 0}
                       >
-                        <title>{`NISN kolom ${cIdx + 1} angka ${b.label}`}</title>
+                        <title>{`NISN kolom ${cIdx + 1} angka ${b.label} (${pct}%)`}</title>
                       </circle>
                     );
                   });
@@ -1016,10 +1030,12 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                   const isBonus = bonusSet.has(row.questionNumber) || expectedKey === 'BONUS';
                   const isBlankOrDouble = studentAns === 'KOSONG' || studentAns === 'GANDA';
 
-                  return row.bubbles.map((b) => {
-                    const cx = b.xMm * CANONICAL_PX_PER_MM;
-                    const cy = b.yMm * CANONICAL_PX_PER_MM;
-                    const r = b.radiusMm * CANONICAL_PX_PER_MM * 1.25;
+                  return row.bubbles.map((b, bIdx) => {
+                    const sample = scanOutput.answerSamples[qIdx]?.[bIdx];
+                    const cx = sample?.xPx ?? b.xMm * CANONICAL_PX_PER_MM;
+                    const cy = sample?.yPx ?? b.yMm * CANONICAL_PX_PER_MM;
+                    const r = (sample?.radiusPx ?? b.radiusMm * CANONICAL_PX_PER_MM) * 1.25;
+                    const pct = sample ? Math.round(sample.fillRatio * 100) : 0;
                     const isStudentChoice = studentAns === b.label;
                     const isCorrectChoice = expectedKey === b.label;
 
@@ -1053,6 +1069,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                         onClick={() => handleToggleAnswer(qIdx, b.label as AnswerLetter)}
                         className="cursor-pointer"
                       >
+                        <title>{`No. ${row.questionNumber} opsi ${b.label} (${pct}%)`}</title>
                         <circle
                           cx={cx}
                           cy={cy}
