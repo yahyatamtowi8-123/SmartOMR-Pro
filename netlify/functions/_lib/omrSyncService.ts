@@ -121,7 +121,7 @@ function mapWorkspaceRow(row: Record<string, unknown>) {
       principalName: String(row.principal_name ?? ''),
       principalNip: String(row.principal_nip ?? ''),
       defaultKkm: Number(row.default_kkm ?? 75),
-      defaultOmrSensitivity: Number(row.default_omr_sensitivity ?? 0.25),
+      defaultOmrSensitivity: Number(row.default_omr_sensitivity ?? 0.3),
       schoolLogoDataUrl: (row.school_logo_data_url as string | null | undefined) ?? null,
     },
     appearance:

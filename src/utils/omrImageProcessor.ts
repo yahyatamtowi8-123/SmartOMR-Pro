@@ -134,6 +134,23 @@ export function toGrayscale(rgba: Uint8ClampedArray, width: number, height: numb
   return gray;
 }
 
+/**
+ * Enhances blue/purple ballpoint pen & graphite ink contrast on white or warm paper
+ * without darkening neutral/warm blank paper or light gray printed outlines.
+ */
+function toInkEnhancedGrayscale(rgba: Uint8ClampedArray, width: number, height: number): Uint8Array {
+  const gray = new Uint8Array(width * height);
+  for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
+    const r = rgba[p];
+    const g = rgba[p + 1];
+    const b = rgba[p + 2];
+    const standard = (r * 77 + g * 150 + b * 29) >> 8;
+    const redGreen = (r * 148 + g * 96 + b * 12) >> 8;
+    gray[i] = redGreen < standard ? redGreen : standard;
+  }
+  return gray;
+}
+
 function buildIntegralImage(gray: Uint8Array, width: number, height: number): Float64Array {
   const integral = new Float64Array((width + 1) * (height + 1));
   const stride = width + 1;
@@ -173,7 +190,15 @@ function getBoxMean(
   return area > 0 ? sum / area : 255;
 }
 
-function findAnchorInQuadrant(
+interface AnchorCandidate {
+  x: number;
+  y: number;
+  score: number;
+  area: number;
+  isSolidSquare: boolean;
+}
+
+function findAnchorCandidatesInRegion(
   gray: Uint8Array,
   integral: Float64Array,
   width: number,
@@ -183,27 +208,27 @@ function findAnchorInQuadrant(
   qx1: number,
   qy1: number,
   targetCorner: 'tl' | 'tr' | 'bl' | 'br',
-  scanStep = 2
-): Point2D | null {
-  const xStart = Math.max(3, Math.floor(qx0 * width));
-  const yStart = Math.max(3, Math.floor(qy0 * height));
-  const xEnd = Math.min(width - 4, Math.floor(qx1 * width));
-  const yEnd = Math.min(height - 4, Math.floor(qy1 * height));
+  scanStep = 2,
+  maxCandidates = 5
+): AnchorCandidate[] {
+  const xStart = Math.max(1, Math.floor(qx0 * width));
+  const yStart = Math.max(1, Math.floor(qy0 * height));
+  const xEnd = Math.min(width - 2, Math.floor(qx1 * width));
+  const yEnd = Math.min(height - 2, Math.floor(qy1 * height));
 
   const visited = new Uint8Array(width * height);
   const minDim = Math.min(width, height);
   const minArea = Math.max(9, Math.floor((minDim * 0.0065) ** 2));
-  const maxArea = Math.floor((minDim * 0.11) ** 2);
-  const boxHalf = Math.max(20, Math.round(minDim * 0.048));
+  const maxArea = Math.floor((minDim * 0.115) ** 2);
+  const boxHalf = Math.max(18, Math.round(minDim * 0.048));
   const dirX = targetCorner === 'tl' || targetCorner === 'bl' ? 1 : -1;
   const dirY = targetCorner === 'tl' || targetCorner === 'tr' ? 1 : -1;
 
-  let bestScore = -Infinity;
-  let bestPoint: Point2D | null = null;
+  const candidates: AnchorCandidate[] = [];
 
   const isDarkPixel = (x: number, y: number): boolean => {
     const val = gray[y * width + x];
-    if (val > 200) return false;
+    if (val > 205) return false;
     const localMean = getBoxMean(
       integral,
       width,
@@ -213,8 +238,7 @@ function findAnchorInQuadrant(
       x + boxHalf,
       y + boxHalf
     );
-    // Inward paper check avoids dark table background adjacent to outer paper edge pulling localMean down
-    const inwardShift = Math.round(boxHalf * 0.8);
+    const inwardShift = Math.round(boxHalf * 0.82);
     const inwardMean = getBoxMean(
       integral,
       width,
@@ -225,7 +249,7 @@ function findAnchorInQuadrant(
       y + dirY * inwardShift + boxHalf
     );
     const refMean = Math.max(localMean, inwardMean * 0.94);
-    return val < refMean - 18;
+    return val < refMean - 17;
   };
 
   for (let y = yStart; y < yEnd; y += scanStep) {
@@ -272,17 +296,15 @@ function findAnchorInQuadrant(
       }
 
       if (count < minArea || count > maxArea) continue;
-      // Reject dark desk edges or background clutter touching the image frame border
-      if (minX <= 3 || minY <= 3 || maxX >= width - 4 || maxY >= height - 4) continue;
+      // Reject dark desk areas touching actual image borders
+      if (minX <= 1 || minY <= 1 || maxX >= width - 2 || maxY >= height - 2) continue;
 
       const bw = maxX - minX + 1;
       const bh = maxY - minY + 1;
       const aspect = bw / Math.max(1, bh);
       const fillDensity = count / (bw * bh);
-      if (aspect < 0.56 || aspect > 1.75 || fillDensity < 0.56) continue;
+      if (aspect < 0.54 || aspect > 1.82 || fillDensity < 0.54) continue;
 
-      // Evaluate 4 side paper strips individually so 1 dark desk edge doesn't veto a real paper anchor,
-      // while requiring >= 3 bright sides rejects dark desk corners & shadows cleanly.
       const pad = Math.max(3, Math.round(Math.max(bw, bh) * 0.42));
       const innerMean = getBoxMean(integral, width, height, minX, minY, maxX + 1, maxY + 1);
       const sideMeans = [
@@ -292,14 +314,40 @@ function findAnchorInQuadrant(
         getBoxMean(integral, width, height, maxX + 1, minY, maxX + 1 + pad, maxY + 1),
       ].sort((a, b) => b - a);
 
-      const brightSideCount = sideMeans.filter((m) => m - innerMean >= 18 && m >= 42).length;
+      const brightSideCount = sideMeans.filter((m) => m - innerMean >= 16 && m >= 40).length;
       if (brightSideCount < 3) continue;
 
       const surroundMean = (sideMeans[0] + sideMeans[1] + sideMeans[2]) / 3;
       const contrast = surroundMean - innerMean;
-      if (contrast < 20 || surroundMean < 42) continue;
+      if (contrast < 18 || surroundMean < 40) continue;
 
-      // Sub-pixel darkness-weighted centroid inside the bounding box
+      // Distinguish solid printed square anchors from circular filled bubbles via bounding-box corner darkness
+      const cornerInsetX = Math.max(1, Math.floor(bw * 0.12));
+      const cornerInsetY = Math.max(1, Math.floor(bh * 0.12));
+      const centerSampleX = Math.round((minX + maxX) * 0.5);
+      const centerSampleY = Math.round((minY + maxY) * 0.5);
+      const centerMean = getBoxMean(
+        integral,
+        width,
+        height,
+        centerSampleX - 1,
+        centerSampleY - 1,
+        centerSampleX + 2,
+        centerSampleY + 2
+      );
+      const cornerSampleThreshold = Math.min(
+        innerMean + contrast * 0.30,
+        centerMean + contrast * 0.32
+      );
+      const cornerPixels = [
+        gray[(minY + cornerInsetY) * width + (minX + cornerInsetX)],
+        gray[(minY + cornerInsetY) * width + (maxX - cornerInsetX)],
+        gray[(maxY - cornerInsetY) * width + (minX + cornerInsetX)],
+        gray[(maxY - cornerInsetY) * width + (maxX - cornerInsetX)],
+      ];
+      const darkCornerCount = cornerPixels.filter((v) => v <= cornerSampleThreshold).length;
+      const isSolidSquare = fillDensity >= 0.72 && darkCornerCount >= 3;
+
       let wSum = 0;
       let wxSum = 0;
       let wySum = 0;
@@ -325,40 +373,73 @@ function findAnchorInQuadrant(
       if (targetCorner === 'bl') cornerBonus = -centroidX / width + centroidY / height;
       if (targetCorner === 'br') cornerBonus = centroidX / width + centroidY / height;
 
-      const contrastBonus = Math.min(1.8, contrast / 80);
+      const contrastBonus = Math.min(1.6, contrast / 85);
+      // Square anchors (~8x8mm) are ~4-6x larger than circular bubbles (~3.7mm)
+      const sizeBonus = Math.min(1.35, Math.sqrt(count) / Math.max(12, minDim * 0.025));
+      const squareBonus = (isSolidSquare ? 0.95 : 0) + darkCornerCount * 0.16;
+
       const score =
-        fillDensity * 2.3 +
+        fillDensity * 2.1 +
         contrastBonus +
-        (brightSideCount === 4 ? 0.35 : 0) +
-        cornerBonus * 0.75 -
+        squareBonus +
+        sizeBonus +
+        (brightSideCount === 4 ? 0.3 : 0) +
+        cornerBonus * 0.55 -
         Math.abs(1 - aspect);
-      if (score > bestScore) {
-        bestScore = score;
-        bestPoint = { x: centroidX, y: centroidY };
-      }
+
+      candidates.push({
+        x: centroidX,
+        y: centroidY,
+        score,
+        area: count,
+        isSolidSquare,
+      });
     }
   }
 
-  return bestPoint;
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates.slice(0, maxCandidates);
 }
 
-function isValidAnchorQuad(
+function scoreAnchorQuadGeometry(
   tl: Point2D,
   tr: Point2D,
   bl: Point2D,
   br: Point2D,
   width: number,
   height: number
-): boolean {
+): number | null {
   if (tl.x >= tr.x || bl.x >= br.x || tl.y >= bl.y || tr.y >= br.y) {
-    return false;
+    return null;
   }
   const topSpan = Math.hypot(tr.x - tl.x, tr.y - tl.y);
+  const bottomSpan = Math.hypot(br.x - bl.x, br.y - bl.y);
   const leftSpan = Math.hypot(bl.x - tl.x, bl.y - tl.y);
-  if (topSpan < width * 0.14 || leftSpan < height * 0.2) {
-    return false;
+  const rightSpan = Math.hypot(br.x - tr.x, br.y - tr.y);
+
+  if (
+    topSpan < width * 0.14 ||
+    bottomSpan < width * 0.14 ||
+    leftSpan < height * 0.18 ||
+    rightSpan < height * 0.18
+  ) {
+    return null;
   }
-  // Shoelace area check: ensure anchors span a realistic portion of the image (supports 16:9 desktop webcams)
+
+  const hRatio = Math.max(topSpan, bottomSpan) / Math.max(1, Math.min(topSpan, bottomSpan));
+  const vRatio = Math.max(leftSpan, rightSpan) / Math.max(1, Math.min(leftSpan, rightSpan));
+  if (hRatio > 2.1 || vRatio > 2.1) {
+    return null;
+  }
+
+  // Both A4 (182x269mm -> 1.478) and Half-A4 (129x191mm -> 1.481) share ~1.48 nominal anchor aspect
+  const avgH = (topSpan + bottomSpan) * 0.5;
+  const avgV = (leftSpan + rightSpan) * 0.5;
+  const sheetAspect = avgV / Math.max(1, avgH);
+  if (sheetAspect < 0.72 || sheetAspect > 2.55) {
+    return null;
+  }
+
   const area =
     0.5 *
     Math.abs(
@@ -371,7 +452,74 @@ function isValidAnchorQuad(
         bl.x * tl.y -
         tl.x * bl.y
     );
-  return area >= width * height * 0.06;
+  if (area < width * height * 0.06) {
+    return null;
+  }
+
+  const aspectError = Math.abs(sheetAspect - 1.48);
+  const parallelError = (hRatio - 1) + (vRatio - 1);
+  return Math.max(0, 3.0 - aspectError * 1.4 - parallelError * 1.6);
+}
+
+function selectBestQuadFromCandidates(
+  tlList: AnchorCandidate[],
+  trList: AnchorCandidate[],
+  blList: AnchorCandidate[],
+  brList: AnchorCandidate[],
+  width: number,
+  height: number,
+  minSolidCount = 3
+): { tl: Point2D; tr: Point2D; bl: Point2D; br: Point2D } | null {
+  let bestCombined = -Infinity;
+  let bestQuad: { tl: Point2D; tr: Point2D; bl: Point2D; br: Point2D } | null = null;
+
+  for (const tl of tlList) {
+    for (const tr of trList) {
+      for (const bl of blList) {
+        for (const br of brList) {
+          const geomScore = scoreAnchorQuadGeometry(tl, tr, bl, br, width, height);
+          if (geomScore === null) continue;
+
+          const corners = [tl, tr, bl, br];
+          const areas = corners.map((c) => c.area);
+          const maxA = Math.max(...areas);
+          const minA = Math.max(1, Math.min(...areas));
+          const areaRatio = maxA / minA;
+          const solidCount = corners.filter((c) => c.isSolidSquare).length;
+
+          // Reject quads formed by small circular filled bubbles instead of solid corner squares
+          if (solidCount < minSolidCount) continue;
+          if (areaRatio > 3.6) continue;
+          if (!corners.every((c) => c.isSolidSquare) && areaRatio > 2.4) continue;
+          if (solidCount >= 2 && corners.some((c) => !c.isSolidSquare && c.area < maxA * 0.55)) {
+            continue;
+          }
+
+          const areaConsistency = areaRatio <= 2.4 ? 1.4 : areaRatio <= 3.2 ? 0.5 : -0.6;
+
+          const total =
+            tl.score +
+            tr.score +
+            bl.score +
+            br.score +
+            geomScore * 2.2 +
+            areaConsistency +
+            solidCount * 0.9;
+          if (total > bestCombined) {
+            bestCombined = total;
+            bestQuad = {
+              tl: { x: tl.x, y: tl.y },
+              tr: { x: tr.x, y: tr.y },
+              bl: { x: bl.x, y: bl.y },
+              br: { x: br.x, y: br.y },
+            };
+          }
+        }
+      }
+    }
+  }
+
+  return bestQuad;
 }
 
 export function detectCornerAnchors(
@@ -385,42 +533,111 @@ export function detectCornerAnchors(
   const paper = getPaperSpec(paperSize);
   const step = width <= 680 ? 1 : 2;
 
-  let tl = findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.0, 0.50, 0.46, 'tl', step);
-  let tr = findAnchorInQuadrant(gray, integral, width, height, 0.50, 0.0, 1.0, 0.46, 'tr', step);
-  let bl = findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.54, 0.50, 1.0, 'bl', step);
-  let br = findAnchorInQuadrant(gray, integral, width, height, 0.50, 0.54, 1.0, 1.0, 'br', step);
+  const tl1 = findAnchorCandidatesInRegion(gray, integral, width, height, 0.0, 0.0, 0.50, 0.46, 'tl', step);
+  const tr1 = findAnchorCandidatesInRegion(gray, integral, width, height, 0.50, 0.0, 1.0, 0.46, 'tr', step);
+  const bl1 = findAnchorCandidatesInRegion(gray, integral, width, height, 0.0, 0.54, 0.50, 1.0, 'bl', step);
+  const br1 = findAnchorCandidatesInRegion(gray, integral, width, height, 0.50, 0.54, 1.0, 1.0, 'br', step);
 
-  if (tl && tr && bl && br && isValidAnchorQuad(tl, tr, bl, br, width, height)) {
-    return { tl, tr, bl, br, autoDetected: true };
+  const best1 = selectBestQuadFromCandidates(tl1, tr1, bl1, br1, width, height, 3);
+  if (best1) {
+    return { ...best1, autoDetected: true };
   }
 
-  // Fallback fine pass with wider horizontal overlap for off-center 16:9 webcam / tilted tablet framing
-  tl = tl ?? findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.0, 0.62, 0.52, 'tl', 1);
-  tr = tr ?? findAnchorInQuadrant(gray, integral, width, height, 0.38, 0.0, 1.0, 0.52, 'tr', 1);
-  bl = bl ?? findAnchorInQuadrant(gray, integral, width, height, 0.0, 0.48, 0.62, 1.0, 'bl', 1);
-  br = br ?? findAnchorInQuadrant(gray, integral, width, height, 0.38, 0.48, 1.0, 1.0, 'br', 1);
+  // Second fine pass with wider overlap for off-center 16:9 desktop webcams or tilted mobile framing
+  const tl2 = findAnchorCandidatesInRegion(gray, integral, width, height, 0.0, 0.0, 0.62, 0.52, 'tl', 1);
+  const tr2 = findAnchorCandidatesInRegion(gray, integral, width, height, 0.38, 0.0, 1.0, 0.52, 'tr', 1);
+  const bl2 = findAnchorCandidatesInRegion(gray, integral, width, height, 0.0, 0.48, 0.62, 1.0, 'bl', 1);
+  const br2 = findAnchorCandidatesInRegion(gray, integral, width, height, 0.38, 0.48, 1.0, 1.0, 'br', 1);
 
-  if (tl && tr && bl && br && isValidAnchorQuad(tl, tr, bl, br, width, height)) {
-    return { tl, tr, bl, br, autoDetected: true };
+  const best2 = selectBestQuadFromCandidates(tl2, tr2, bl2, br2, width, height, 3);
+  if (best2) {
+    return { ...best2, autoDetected: true };
+  }
+
+  // 3-Corner parallelogram recovery when 3 solid square anchors lock cleanly & the 4th is obscured/glared out
+  const pickStrongCorner = (primary: AnchorCandidate[], fallback: AnchorCandidate[]): AnchorCandidate | undefined => {
+    const combined = [...primary, ...fallback];
+    return combined.find((c) => c.isSolidSquare) ?? combined[0];
+  };
+
+  const cornersMap = {
+    tl: pickStrongCorner(tl2, tl1),
+    tr: pickStrongCorner(tr2, tr1),
+    bl: pickStrongCorner(bl2, bl1),
+    br: pickStrongCorner(br2, br1),
+  };
+
+  const withinBounds = (pt: Point2D) =>
+    pt.x >= 2 && pt.x <= width - 3 && pt.y >= 2 && pt.y <= height - 3;
+
+  const missingCornerKeys: Array<'br' | 'bl' | 'tr' | 'tl'> = ['br', 'bl', 'tr', 'tl'];
+  for (const missingKey of missingCornerKeys) {
+    const others = (['tl', 'tr', 'bl', 'br'] as const)
+      .filter((k) => k !== missingKey)
+      .map((k) => cornersMap[k]);
+    if (others.some((c) => !c)) continue;
+
+    const validOthers = others as AnchorCandidate[];
+    const otherAreas = validOthers.map((c) => c.area);
+    const maxOtherA = Math.max(...otherAreas);
+    const minOtherA = Math.max(1, Math.min(...otherAreas));
+    if (maxOtherA / minOtherA > 2.6) continue;
+    if (validOthers.filter((c) => c.isSolidSquare).length < 3) continue;
+
+    const tlC = cornersMap.tl;
+    const trC = cornersMap.tr;
+    const blC = cornersMap.bl;
+    const brC = cornersMap.br;
+
+    const recovered = {
+      tl: missingKey === 'tl' ? { x: trC!.x + blC!.x - brC!.x, y: trC!.y + blC!.y - brC!.y } : { x: tlC!.x, y: tlC!.y },
+      tr: missingKey === 'tr' ? { x: tlC!.x + brC!.x - blC!.x, y: tlC!.y + brC!.y - blC!.y } : { x: trC!.x, y: trC!.y },
+      bl: missingKey === 'bl' ? { x: tlC!.x + brC!.x - trC!.x, y: tlC!.y + brC!.y - trC!.y } : { x: blC!.x, y: blC!.y },
+      br: missingKey === 'br' ? { x: trC!.x + blC!.x - tlC!.x, y: trC!.y + blC!.y - tlC!.y } : { x: brC!.x, y: brC!.y },
+    };
+
+    if (
+      withinBounds(recovered.tl) &&
+      withinBounds(recovered.tr) &&
+      withinBounds(recovered.bl) &&
+      withinBounds(recovered.br) &&
+      scoreAnchorQuadGeometry(recovered.tl, recovered.tr, recovered.bl, recovered.br, width, height) !== null
+    ) {
+      return { ...recovered, autoDetected: true };
+    }
+  }
+
+  // Fallback for steep in-plane rotation where up to 2 corner bounding-box corners clip white margin
+  const bestRelaxed = selectBestQuadFromCandidates(tl2, tr2, bl2, br2, width, height, 2);
+  if (bestRelaxed) {
+    return { ...bestRelaxed, autoDetected: true };
   }
 
   return {
-    tl: tl ?? {
-      x: (paper.anchors[0].cxMm / paper.widthMm) * width,
-      y: (paper.anchors[0].cyMm / paper.heightMm) * height,
-    },
-    tr: tr ?? {
-      x: (paper.anchors[1].cxMm / paper.widthMm) * width,
-      y: (paper.anchors[1].cyMm / paper.heightMm) * height,
-    },
-    bl: bl ?? {
-      x: (paper.anchors[2].cxMm / paper.widthMm) * width,
-      y: (paper.anchors[2].cyMm / paper.heightMm) * height,
-    },
-    br: br ?? {
-      x: (paper.anchors[3].cxMm / paper.widthMm) * width,
-      y: (paper.anchors[3].cyMm / paper.heightMm) * height,
-    },
+    tl: cornersMap.tl
+      ? { x: cornersMap.tl.x, y: cornersMap.tl.y }
+      : {
+          x: (paper.anchors[0].cxMm / paper.widthMm) * width,
+          y: (paper.anchors[0].cyMm / paper.heightMm) * height,
+        },
+    tr: cornersMap.tr
+      ? { x: cornersMap.tr.x, y: cornersMap.tr.y }
+      : {
+          x: (paper.anchors[1].cxMm / paper.widthMm) * width,
+          y: (paper.anchors[1].cyMm / paper.heightMm) * height,
+        },
+    bl: cornersMap.bl
+      ? { x: cornersMap.bl.x, y: cornersMap.bl.y }
+      : {
+          x: (paper.anchors[2].cxMm / paper.widthMm) * width,
+          y: (paper.anchors[2].cyMm / paper.heightMm) * height,
+        },
+    br: cornersMap.br
+      ? { x: cornersMap.br.x, y: cornersMap.br.y }
+      : {
+          x: (paper.anchors[3].cxMm / paper.widthMm) * width,
+          y: (paper.anchors[3].cyMm / paper.heightMm) * height,
+        },
     autoDetected: false,
   };
 }
@@ -586,10 +803,17 @@ function measureBubbleAtCenter(
   const coverageFrac = coveragePixels / totalPixels;
   const meanInk = inkSum / totalPixels;
 
-  return Math.min(
+  let rawScore = Math.min(
     1,
-    strongFrac * 0.28 + meanInk * 0.28 + medianInk * 0.24 + coverageFrac * 0.2
+    strongFrac * 0.25 + meanInk * 0.30 + medianInk * 0.25 + coverageFrac * 0.20
   );
+
+  // Suppress hollow printed/photocopied letters inside empty bubbles (thin glyph strokes leave >50% white interior)
+  if (medianInk < 0.03 && meanInk < 0.24) {
+    rawScore *= 0.45;
+  }
+
+  return rawScore;
 }
 
 function measureBubbleFillRatio(
@@ -602,10 +826,10 @@ function measureBubbleFillRatio(
   radiusPx: number,
   lowLightBoost = false
 ): number {
-  const innerRadius = Math.max(2.2, radiusPx * 0.66);
+  const innerRadius = Math.max(2.0, radiusPx * 0.58);
   const paperWhite = estimateLocalPaperWhite(gray, width, height, cx, cy, radiusPx);
-  // Constrain local center search within 0.28*R so probe disk (0.66*R) stays strictly inside bubble outline (< 0.94*R)
-  const step = Math.max(1, Math.round(radiusPx * 0.24));
+  // Keep nudge + innerRadius strictly <= 0.78*R so diagonal offsets never hit the printed circle outline
+  const step = Math.max(1, Math.round(radiusPx * 0.14));
 
   const offsets = [
     [0, 0],
@@ -613,11 +837,11 @@ function measureBubbleFillRatio(
     [step, 0],
     [0, -step],
     [0, step],
-    [-step, -step],
-    [step, -step],
-    [-step, step],
-    [step, step],
   ];
+  if (step + innerRadius <= radiusPx * 0.80) {
+    const diag = Math.max(1, Math.floor(step * 0.72));
+    offsets.push([-diag, -diag], [diag, -diag], [-diag, diag], [diag, diag]);
+  }
 
   let bestScore = 0;
   for (const [ox, oy] of offsets) {
@@ -776,7 +1000,7 @@ export function processCanonicalOrRawRgba(
     ? Math.max(0.14, sensitivity * 0.88)
     : sensitivity;
 
-  const gray = toGrayscale(warpedRgba, canonicalWidth, canonicalHeight);
+  const gray = toInkEnhancedGrayscale(warpedRgba, canonicalWidth, canonicalHeight);
   const integral = buildIntegralImage(gray, canonicalWidth, canonicalHeight);
 
   const spec = buildLjkGeometry(
@@ -859,6 +1083,8 @@ export function processCanonicalOrRawRgba(
 
   let packageCode: PackageCode = 'A';
   if (exam.packageMode === 'multi') {
+    const pkgOffsetX = nisnOffset.x * 0.5;
+    const pkgOffsetY = nisnOffset.y;
     const pkgScores = spec.packageBubbles.map((pkg) => ({
       code: pkg.code,
       ratio: measureBubbleFillRatio(
@@ -866,8 +1092,8 @@ export function processCanonicalOrRawRgba(
         integral,
         canonicalWidth,
         canonicalHeight,
-        pkg.xMm * CANONICAL_PX_PER_MM,
-        pkg.yMm * CANONICAL_PX_PER_MM,
+        pkg.xMm * CANONICAL_PX_PER_MM + pkgOffsetX,
+        pkg.yMm * CANONICAL_PX_PER_MM + pkgOffsetY,
         pkg.radiusMm * CANONICAL_PX_PER_MM,
         lowLightBoost
       ),
@@ -992,7 +1218,7 @@ export function processCanonicalOrRawRgba(
 }
 
 export function processImageSourceInBrowser(
-  source: HTMLCanvasElement | HTMLImageElement | HTMLVideoElement,
+  source: HTMLCanvasElement | HTMLImageElement | HTMLVideoElement | ImageBitmap,
   exam: Pick<ExamConfig, 'questionCount' | 'choiceCount' | 'packageMode' | 'paperSize'>,
   sensitivity: number,
   manualAnchors?: DetectedAnchors,
@@ -1011,7 +1237,7 @@ export function processImageSourceInBrowser(
         ? source.naturalHeight || source.height
         : source.height;
 
-  const maxDim = 1800;
+  const maxDim = 2000;
   const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
   const workW = Math.max(100, Math.round(srcW * scale));
   const workH = Math.max(100, Math.round(srcH * scale));
@@ -1024,6 +1250,8 @@ export function processImageSourceInBrowser(
     throw new Error('Konteks Canvas 2D tidak tersedia pada browser ini.');
   }
 
+  workCtx.imageSmoothingEnabled = true;
+  workCtx.imageSmoothingQuality = 'high';
   workCtx.drawImage(source, 0, 0, workW, workH);
   const imageData = workCtx.getImageData(0, 0, workW, workH);
 

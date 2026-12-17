@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS school_workspaces (
   principal_name TEXT NOT NULL DEFAULT '',
   principal_nip TEXT NOT NULL DEFAULT '',
   default_kkm NUMERIC NOT NULL DEFAULT 75,
-  default_omr_sensitivity NUMERIC NOT NULL DEFAULT 0.25,
+  default_omr_sensitivity NUMERIC NOT NULL DEFAULT 0.3,
   school_logo_data_url TEXT,
   appearance JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

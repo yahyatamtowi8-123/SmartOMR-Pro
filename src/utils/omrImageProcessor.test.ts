@@ -324,3 +324,141 @@ test('OMR engine reads realistic classroom-glare 2B pencil graphite shading at s
   assert.deepEqual(result.answers, targetAnswers);
 });
 
+test('OMR engine recovers 4th corner via parallelogram when one corner is obscured by glare/thumb', () => {
+  const db = createInitialDatabase();
+  const exam = { ...db.exams[0], packageMode: 'single' as const, paperSize: 'a4' as const };
+  const targetNisn = '0081122334';
+  const targetAnswers: BubbleReadState[] = [
+    'A', 'B', 'C', 'D', 'E',
+    'A', 'B', 'C', 'D', 'E',
+    'E', 'D', 'C', 'B', 'A',
+    'C', 'A', 'D', 'B', 'E',
+  ];
+
+  // Use non-perspective sheet so 3-corner parallelogram math predicts 4th corner accurately
+  const { rgba, width, height } = renderVirtualLjkToRgba({
+    exam,
+    school: db.schoolSettings,
+    nisn: targetNisn,
+    packageCode: 'A',
+    answers: targetAnswers,
+    withPerspectiveTilt: false,
+  });
+
+  // Cover bottom-right corner anchor area with bright white flash glare / thumb
+  for (let y = height - 150; y < height; y++) {
+    for (let x = width - 150; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      rgba[idx] = 250;
+      rgba[idx + 1] = 250;
+      rgba[idx + 2] = 248;
+    }
+  }
+
+  const anchors = detectCornerAnchors(rgba, width, height, 'a4');
+  assert.equal(anchors.autoDetected, true);
+
+  const result = processCanonicalOrRawRgba(rgba, width, height, exam, 0.3, anchors);
+  assert.equal(result.success, true);
+  assert.equal(result.nisnString, targetNisn);
+  assert.deepEqual(result.answers, targetAnswers);
+});
+
+test('OMR engine detects blue ballpoint pen marks on warm paper while keeping empty printed circles KOSONG', () => {
+  const db = createInitialDatabase();
+  const exam = { ...db.exams[0], packageMode: 'multi' as const, paperSize: 'a4' as const };
+  const targetNisn = '0085566778';
+  const blankExamAnswers: BubbleReadState[] = Array(exam.questionCount).fill('KOSONG');
+
+  // Render empty answer bubbles (with NISN & corner anchors), then color filled answers in blue ink
+  const { rgba, width, height } = renderVirtualLjkToRgba({
+    exam,
+    school: db.schoolSettings,
+    nisn: targetNisn,
+    packageCode: 'B',
+    answers: blankExamAnswers,
+    withPerspectiveTilt: false,
+  });
+
+  // Tint white paper pixels to warm fluorescent classroom paper
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i] > 210 && rgba[i + 1] > 210 && rgba[i + 2] > 210) {
+      rgba[i] = 246;
+      rgba[i + 1] = 238;
+      rgba[i + 2] = 214;
+    }
+  }
+
+  const spec = buildLjkGeometry(exam.questionCount, exam.choiceCount, true, 'a4');
+  const pxPerMm = 5;
+  const targetAnswers: BubbleReadState[] = [
+    'B', 'C', 'A', 'D', 'E',
+    'D', 'B', 'KOSONG', 'A', 'C',
+    'E', 'A', 'B', 'C', 'D',
+    'B', 'D', 'E', 'A', 'C',
+  ];
+
+  // Fill student's selected bubbles with dark blue ballpoint ink rgb(26, 58, 170)
+  targetAnswers.forEach((ans, qIdx) => {
+    if (ans === 'KOSONG' || ans === 'GANDA') return;
+    const bubble = spec.answerRows[qIdx].bubbles.find((b) => b.label === ans);
+    if (!bubble) return;
+    const cx = bubble.xMm * pxPerMm;
+    const cy = bubble.yMm * pxPerMm;
+    const r = bubble.radiusMm * pxPerMm * 0.85;
+    for (let dy = -Math.ceil(r); dy <= Math.ceil(r); dy++) {
+      for (let dx = -Math.ceil(r); dx <= Math.ceil(r); dx++) {
+        if (dx * dx + dy * dy <= r * r) {
+          const x = Math.round(cx + dx);
+          const y = Math.round(cy + dy);
+          if (x >= 0 && x < width && y >= 0 && y < height) {
+            const idx = (y * width + x) * 4;
+            rgba[idx] = 26;
+            rgba[idx + 1] = 58;
+            rgba[idx + 2] = 170;
+          }
+        }
+      }
+    }
+  });
+
+  const result = processCanonicalOrRawRgba(rgba, width, height, exam, 0.3);
+  assert.equal(result.anchors.autoDetected, true);
+  assert.equal(result.nisnString, targetNisn);
+  assert.equal(result.packageCode, 'B');
+  assert.deepEqual(result.answers, targetAnswers);
+});
+
+test('OMR engine detects Multi-Paket C accurately even under +6px/+5px sheet drift', () => {
+  const db = createInitialDatabase();
+  const exam = { ...db.exams[0], packageMode: 'multi' as const, paperSize: 'a4' as const };
+  const targetNisn = '0090011223';
+  const targetAnswers: BubbleReadState[] = db.exams[0].answerKeys.C as BubbleReadState[];
+
+  const { rgba, width, height } = renderVirtualLjkToRgba({
+    exam,
+    school: db.schoolSettings,
+    nisn: targetNisn,
+    packageCode: 'C',
+    answers: targetAnswers,
+    withPerspectiveTilt: false,
+  });
+
+  const detected = detectCornerAnchors(rgba, width, height, 'a4');
+  assert.equal(detected.autoDetected, true);
+
+  const driftedAnchors = {
+    tl: { x: detected.tl.x + 6, y: detected.tl.y + 5 },
+    tr: { x: detected.tr.x + 6, y: detected.tr.y + 5 },
+    bl: { x: detected.bl.x + 6, y: detected.bl.y + 5 },
+    br: { x: detected.br.x + 6, y: detected.br.y + 5 },
+    autoDetected: true,
+  };
+
+  const result = processCanonicalOrRawRgba(rgba, width, height, exam, 0.3, driftedAnchors);
+  assert.equal(result.nisnString, targetNisn);
+  assert.equal(result.packageCode, 'C');
+  assert.deepEqual(result.answers, targetAnswers);
+});
+
+

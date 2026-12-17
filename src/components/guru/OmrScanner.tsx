@@ -129,6 +129,8 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
   const streakRef = useRef(0);
   const burstLockRef = useRef(false);
   const autoFlashLatchedRef = useRef(false);
+  const usedManualAnchorsRef = useRef(false);
+  const lastAppliedTuningRef = useRef<{ sensitivity: number; lowLightBoost: boolean } | null>(null);
 
   const activeExamRef = useRef(activeExam);
   activeExamRef.current = activeExam;
@@ -179,18 +181,32 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
     void vid.play().catch(() => {});
   }, [cameraActive, streamVersion]);
 
-  const applyProcessingResult = useCallback((res: OmrProcessingResult) => {
-    setScanOutput(res);
-    setManualCornerMode(false);
-    setDraftAnchors(res.anchors);
-    setActiveDragCorner(null);
-    setEditableNisnDigits(res.nisnDigits);
-    setEditablePackage(res.packageCode);
-    setEditableAnswers(res.answers);
-    setManuallyCorrected(false);
-    setProcessingError(null);
-    setSavedBanner(null);
-  }, []);
+  const applyProcessingResult = useCallback(
+    (
+      res: OmrProcessingResult,
+      options?: {
+        manualAnchorsUsed?: boolean;
+        tuning?: { sensitivity: number; lowLightBoost: boolean };
+      }
+    ) => {
+      usedManualAnchorsRef.current = Boolean(options?.manualAnchorsUsed);
+      lastAppliedTuningRef.current = options?.tuning ?? {
+        sensitivity: sensitivityRef.current,
+        lowLightBoost: lowLightBoostRef.current,
+      };
+      setScanOutput(res);
+      setManualCornerMode(false);
+      setDraftAnchors(res.anchors);
+      setActiveDragCorner(null);
+      setEditableNisnDigits(res.nisnDigits);
+      setEditablePackage(res.packageCode);
+      setEditableAnswers(res.answers);
+      setManuallyCorrected(false);
+      setProcessingError(null);
+      setSavedBanner(null);
+    },
+    []
+  );
 
   const syncHardwareTorch = useCallback(
     async (shouldEnable: boolean) => {
@@ -392,9 +408,9 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
   };
 
   /**
-   * Anti-Blur Best-Frame Burst Capture:
-   * Samples up to 3 consecutive full-resolution frames and selects the sharpest frame
-   * before running homography & bubble detection.
+   * Anti-Blur Verified Best-Frame Burst Capture:
+   * Samples up to 4 full-resolution frames and scores both 4-corner anchor lock
+   * and Laplacian sharpness so autofocus-hunting or shifted frames are rejected.
    */
   const handleCaptureFromVideo = useCallback(async () => {
     const currentExam = activeExamRef.current;
@@ -406,11 +422,22 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
       const vid = videoRef.current;
       const fullW = vid.videoWidth || 1280;
       const fullH = vid.videoHeight || 960;
+      const probeScale = Math.min(
+        1,
+        520 / Math.max(1, Math.min(fullW, fullH)),
+        960 / Math.max(1, Math.max(fullW, fullH))
+      );
+      const pw = Math.max(240, Math.round(fullW * probeScale));
+      const ph = Math.max(240, Math.round(fullH * probeScale));
+      const probe = document.createElement('canvas');
+      probe.width = pw;
+      probe.height = ph;
+      const pCtx = probe.getContext('2d', { willReadFrequently: true });
 
       let bestCanvas: HTMLCanvasElement | null = null;
-      let bestSharpness = -1;
+      let bestCompositeScore = -1;
 
-      for (let shot = 0; shot < 3; shot++) {
+      for (let shot = 0; shot < 4; shot++) {
         if (!videoRef.current || videoRef.current.readyState < 2) break;
         const c = document.createElement('canvas');
         c.width = fullW;
@@ -418,28 +445,30 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
         const ctx = c.getContext('2d', { willReadFrequently: true });
         if (ctx) {
           ctx.drawImage(videoRef.current, 0, 0, fullW, fullH);
-          const scale = Math.min(1, 480 / Math.max(1, Math.min(fullW, fullH)));
-          const pw = Math.max(240, Math.min(860, Math.round(fullW * scale)));
-          const ph = Math.max(240, Math.min(860, Math.round(fullH * scale)));
-          const probe = document.createElement('canvas');
-          probe.width = pw;
-          probe.height = ph;
-          const pCtx = probe.getContext('2d', { willReadFrequently: true });
           if (pCtx) {
             pCtx.drawImage(c, 0, 0, pw, ph);
             const pData = pCtx.getImageData(0, 0, pw, ph).data;
             const sharp = computeFrameSharpness(toGrayscale(pData, pw, ph), pw, ph);
-            if (sharp > bestSharpness) {
-              bestSharpness = sharp;
+            const probeAnchors = detectCornerAnchors(
+              pData,
+              pw,
+              ph,
+              currentExam.paperSize ?? 'a4'
+            );
+            const compositeScore = (probeAnchors.autoDetected ? 1000 : 0) + sharp;
+            if (compositeScore > bestCompositeScore) {
+              bestCompositeScore = compositeScore;
               bestCanvas = c;
             }
-            if (sharp >= 52 && shot === 0) {
+            if (probeAnchors.autoDetected && sharp >= 56 && shot >= 1) {
               break;
             }
+          } else if (!bestCanvas) {
+            bestCanvas = c;
           }
         }
-        if (shot < 2) {
-          await new Promise((r) => setTimeout(r, 70));
+        if (shot < 3) {
+          await new Promise((r) => setTimeout(r, 65));
         }
       }
 
@@ -457,7 +486,13 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
         undefined,
         shouldBoostLight
       );
-      applyProcessingResult(res);
+      applyProcessingResult(res, {
+        manualAnchorsUsed: false,
+        tuning: {
+          sensitivity: sensitivityRef.current,
+          lowLightBoost: lowLightBoostRef.current,
+        },
+      });
       stopCamera();
     } catch {
       setProcessingError(
@@ -482,10 +517,14 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
 
       const vw = vid.videoWidth || 640;
       const vh = vid.videoHeight || 480;
-      // Ensure smaller dimension is at least 480px so landscape 16:9 webcams also preserve anchor detail
-      const probeScale = Math.min(1, 480 / Math.max(1, Math.min(vw, vh)));
-      const w = Math.max(320, Math.min(860, Math.round(vw * probeScale)));
-      const h = Math.max(320, Math.min(860, Math.round(vh * probeScale)));
+      // Preserve exact stream aspect ratio across landscape webcams & portrait mobile cameras
+      const probeScale = Math.min(
+        1,
+        520 / Math.max(1, Math.min(vw, vh)),
+        960 / Math.max(1, Math.max(vw, vh))
+      );
+      const w = Math.max(240, Math.round(vw * probeScale));
+      const h = Math.max(240, Math.round(vh * probeScale));
 
       probeCanvas.width = w;
       probeCanvas.height = h;
@@ -535,10 +574,87 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
     };
   }, [activeExam?.id, activeExam?.paperSize, autoCapture, cameraActive, handleCaptureFromVideo]);
 
-  const handleUploadPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Automatically re-score the current captured/uploaded LJK when sensitivity or lowLightBoost changes
+  useEffect(() => {
+    if (!scanOutput?.rawImageDataUrl || !activeExam || manualCornerMode || manuallyCorrected) {
+      return;
+    }
+    const prev = lastAppliedTuningRef.current;
+    if (
+      prev &&
+      Math.abs(prev.sensitivity - sensitivity) < 0.001 &&
+      prev.lowLightBoost === lowLightBoost
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const img = new Image();
+      img.onload = () => {
+        if (cancelled) return;
+        try {
+          const keepManual = usedManualAnchorsRef.current;
+          const res = processImageSourceInBrowser(
+            img,
+            activeExam,
+            sensitivity,
+            keepManual ? scanOutput.anchors : undefined,
+            lowLightBoost
+          );
+          applyProcessingResult(res, {
+            manualAnchorsUsed: keepManual,
+            tuning: { sensitivity, lowLightBoost },
+          });
+        } catch {
+          // Preserve existing scan output if re-scoring fails
+        }
+      };
+      img.src = scanOutput.rawImageDataUrl!;
+    }, 140);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeExam,
+    applyProcessingResult,
+    lowLightBoost,
+    manualCornerMode,
+    manuallyCorrected,
+    scanOutput?.anchors,
+    scanOutput?.rawImageDataUrl,
+    sensitivity,
+  ]);
+
+  const handleUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setProcessingError(null);
     const file = e.target.files?.[0];
+    if (fileInputRef.current) fileInputRef.current.value = '';
     if (!file || !activeExam) return;
+
+    stopCamera();
+
+    if (typeof createImageBitmap === 'function') {
+      let bitmap: ImageBitmap | null = null;
+      try {
+        bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        const res = processImageSourceInBrowser(
+          bitmap,
+          activeExam,
+          sensitivity,
+          undefined,
+          lowLightBoost
+        );
+        applyProcessingResult(res, { manualAnchorsUsed: false });
+        return;
+      } catch {
+        // Fall through to HTMLImageElement loader below
+      } finally {
+        bitmap?.close?.();
+      }
+    }
 
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -551,7 +667,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
           undefined,
           lowLightBoost
         );
-        applyProcessingResult(res);
+        applyProcessingResult(res, { manualAnchorsUsed: false });
       } catch {
         setProcessingError(
           'Gambar LJK tidak dapat diproses. Coba gunakan foto yang lebih jelas.'
@@ -565,7 +681,6 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
       setProcessingError('Berkas gambar rusak atau format tidak didukung.');
     };
     img.src = url;
-    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleRunSimulation = () => {
@@ -1078,7 +1193,10 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
             <button
               type="button"
               onClick={() => {
-                if (videoDeviceIds.length > 1) {
+                const isCoarsePointer =
+                  typeof window !== 'undefined' &&
+                  window.matchMedia?.('(pointer: coarse)').matches;
+                if (!isCoarsePointer && videoDeviceIds.length > 1) {
                   const nextIdx = (activeDeviceIndex + 1) % videoDeviceIds.length;
                   setActiveDeviceIndex(nextIdx);
                   const nextFacing = facingMode === 'environment' ? 'user' : 'environment';
@@ -1321,7 +1439,7 @@ export const OmrScanner: React.FC<OmrScannerProps> = ({
                             { ...draftAnchors, autoDetected: true },
                             lowLightBoost
                           );
-                          applyProcessingResult(res);
+                          applyProcessingResult(res, { manualAnchorsUsed: true });
                         } catch {
                           setProcessingError('Gagal meluruskan sudut manual.');
                         }
