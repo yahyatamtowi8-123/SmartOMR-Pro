@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import {
@@ -13,6 +14,7 @@ const SHARED_SCHOOL_ID = 'utama';
 const SHARED_SCOPE_KEY = `school:${SHARED_SCHOOL_ID}`;
 const BOOTSTRAP_ADMIN_EMAIL = 'yahyatamtowi8@gmail.com';
 const ID_REGEX = /^[a-zA-Z0-9_\-]{1,128}$/;
+const SCHOOL_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface ResolvedScope {
   scopeKey: string;
@@ -20,6 +22,161 @@ interface ResolvedScope {
   email: string;
   isAdmin: boolean;
   kind: 'school' | 'workspace';
+}
+
+interface SchoolTokenPayload {
+  uid: string;
+  username: string;
+  role: 'admin' | 'guru';
+  scopeKey: string;
+  exp: number;
+}
+
+const SEED_AUTH_FALLBACK = [
+  {
+    id: 'usr-admin-1',
+    username: 'admin',
+    password: 'admin123',
+    role: 'admin' as const,
+    fullName: 'Drs. Hendra Wijaya, M.Pd.',
+    nip: '197204181998021003',
+    googleEmail: undefined,
+    subjects: [] as string[],
+    classes: [] as string[],
+    isActive: true,
+    createdAt: '2026-01-10T07:00:00.000Z',
+  },
+  {
+    id: 'usr-guru-1',
+    username: 'guru',
+    password: 'guru123',
+    role: 'guru' as const,
+    fullName: 'Budi Santoso, S.Pd., M.Si.',
+    nip: '198605122010011014',
+    googleEmail: undefined,
+    subjects: ['Matematika', 'Fisika'],
+    classes: ['X-1', 'X-2', 'XI-IPA-1'],
+    isActive: true,
+    createdAt: '2026-01-10T07:05:00.000Z',
+  },
+  {
+    id: 'usr-guru-2',
+    username: 'siti.rahma',
+    password: 'guru123',
+    role: 'guru' as const,
+    fullName: 'Siti Rahmawati, S.Pd.',
+    nip: '199011242015032006',
+    googleEmail: undefined,
+    subjects: ['Bahasa Indonesia', 'Bahasa Inggris'],
+    classes: ['X-1', 'XI-IPA-1', 'XII-IPS-1'],
+    isActive: true,
+    createdAt: '2026-01-10T07:10:00.000Z',
+  },
+];
+
+async function getOrCreateSigningSecret(pool: Pool, scopeKey: string): Promise<string> {
+  const generated = crypto.randomBytes(32).toString('hex');
+  await pool.query(
+    `INSERT INTO school_auth_secrets (scope_key, secret, updated_at)
+     VALUES ($1, $2, NOW())
+     ON CONFLICT (scope_key) DO NOTHING`,
+    [scopeKey, generated]
+  );
+  const res = await pool.query<{ secret: string }>(
+    'SELECT secret FROM school_auth_secrets WHERE scope_key = $1 LIMIT 1',
+    [scopeKey]
+  );
+  return res.rows[0]?.secret ?? generated;
+}
+
+function createSchoolSessionToken(secret: string, payload: SchoolTokenPayload): string {
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(encodedPayload).digest('base64url');
+  return `${encodedPayload}.${sig}`;
+}
+
+async function verifySchoolSessionToken(
+  pool: Pool,
+  token: string
+): Promise<ResolvedScope | null> {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encodedPayload, providedSig] = parts;
+  if (!encodedPayload || !providedSig) return null;
+
+  let parsed: SchoolTokenPayload;
+  try {
+    parsed = JSON.parse(
+      Buffer.from(encodedPayload, 'base64url').toString('utf8')
+    ) as SchoolTokenPayload;
+  } catch {
+    return null;
+  }
+
+  if (
+    !parsed ||
+    typeof parsed.uid !== 'string' ||
+    typeof parsed.scopeKey !== 'string' ||
+    typeof parsed.exp !== 'number' ||
+    parsed.exp <= Date.now()
+  ) {
+    return null;
+  }
+
+  const secret = await getOrCreateSigningSecret(pool, parsed.scopeKey);
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(encodedPayload)
+    .digest('base64url');
+
+  const providedBuf = Buffer.from(providedSig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (
+    providedBuf.length !== expectedBuf.length ||
+    !crypto.timingSafeEqual(providedBuf, expectedBuf)
+  ) {
+    return null;
+  }
+
+  const teacherRes = await pool.query<{ role: string; is_active: boolean; google_email: string | null }>(
+    'SELECT role, is_active, google_email FROM teachers WHERE scope_key = $1 AND id = $2 LIMIT 1',
+    [parsed.scopeKey, parsed.uid]
+  );
+
+  if (teacherRes.rows.length > 0) {
+    const row = teacherRes.rows[0];
+    if (!row.is_active) {
+      return null;
+    }
+    return {
+      scopeKey: parsed.scopeKey,
+      uid: parsed.uid,
+      email: normalizeEmail(row.google_email),
+      isAdmin: row.role === 'admin',
+      kind: 'school',
+    };
+  }
+
+  // Allow default seed accounts only while DB has no teachers stored yet
+  const countRes = await pool.query<{ count: string }>(
+    'SELECT COUNT(*)::text AS count FROM teachers WHERE scope_key = $1',
+    [parsed.scopeKey]
+  );
+  const totalTeachers = Number(countRes.rows[0]?.count ?? 0);
+  if (totalTeachers === 0) {
+    const seedMatch = SEED_AUTH_FALLBACK.find((u) => u.id === parsed.uid);
+    if (seedMatch) {
+      return {
+        scopeKey: parsed.scopeKey,
+        uid: seedMatch.id,
+        email: '',
+        isAdmin: seedMatch.role === 'admin',
+        kind: 'school',
+      };
+    }
+  }
+
+  return null;
 }
 
 export interface HttpSyncRequest {
@@ -129,11 +286,16 @@ function mapWorkspaceRow(row: Record<string, unknown>) {
   };
 }
 
-function mapTeacherRow(row: Record<string, unknown>) {
+function mapTeacherRow(
+  row: Record<string, unknown>,
+  options?: { isAdmin?: boolean; selfUid?: string }
+) {
+  const id = String(row.id);
+  const canReadPassword = !options || Boolean(options.isAdmin) || options.selfUid === id;
   return {
-    id: String(row.id),
+    id,
     username: String(row.username),
-    password: String(row.password ?? ''),
+    password: canReadPassword ? String(row.password ?? '') : '',
     role: row.role === 'admin' ? 'admin' : 'guru',
     fullName: String(row.full_name),
     nip: String(row.nip ?? ''),
@@ -620,19 +782,136 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
     };
   }
 
-  const user = await verifyBearerToken(req.authorizationHeader);
-  if (!user) {
-    return {
-      status: 401,
-      body: { error: 'Unauthorized: Token autentikasi Firebase tidak valid atau belum masuk.' },
-    };
-  }
-
   try {
     const pool = getPool();
     await ensureSchema(pool);
-    const scope = await resolveScope(pool, user);
     const parsedUrl = new URL(req.url, 'http://localhost');
+
+    // Public branding & appearance endpoint for LoginScreen (zero PII)
+    if (req.method === 'GET' && parsedUrl.searchParams.get('mode') === 'public') {
+      const [timeRes, wsRes] = await Promise.all([
+        pool.query<{ server_time: string }>(
+          "SELECT TO_CHAR(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS server_time"
+        ),
+        pool.query('SELECT * FROM school_workspaces WHERE scope_key = $1 LIMIT 1', [SHARED_SCOPE_KEY]),
+      ]);
+      const serverTime = timeRes.rows[0]?.server_time ?? new Date().toISOString();
+      const wsMapped = wsRes.rows[0] ? mapWorkspaceRow(wsRes.rows[0]) : null;
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          hasWorkspace: Boolean(wsMapped),
+          serverTime,
+          schoolSettings: wsMapped
+            ? {
+                ...wsMapped.schoolSettings,
+                principalNip: '',
+              }
+            : null,
+          appearance: wsMapped?.appearance ?? null,
+        },
+      };
+    }
+
+    const payload =
+      req.method !== 'GET' && req.method !== 'HEAD' && req.bodyText
+        ? (JSON.parse(req.bodyText) as Record<string, unknown>)
+        : {};
+
+    // Username / NIP + password authentication endpoint for school sync
+    if (req.method === 'POST' && payload.action === 'login') {
+      const usernameInput = boundStr(payload.username, 120).trim().toLowerCase();
+      const passwordInput = boundStr(payload.password, 160);
+      if (!usernameInput || !passwordInput) {
+        return {
+          status: 400,
+          body: { error: 'Harap isi Username / NIP dan Kata Sandi.' },
+        };
+      }
+
+      const teachersRes = await pool.query(
+        'SELECT * FROM teachers WHERE scope_key = $1 ORDER BY created_at ASC',
+        [SHARED_SCOPE_KEY]
+      );
+
+      let matchedUser:
+        | (typeof SEED_AUTH_FALLBACK)[number]
+        | ReturnType<typeof mapTeacherRow>
+        | undefined;
+
+      if (teachersRes.rows.length > 0) {
+        const mappedTeachers = teachersRes.rows.map((row) => mapTeacherRow(row));
+        matchedUser = mappedTeachers.find(
+          (u) =>
+            u.username.toLowerCase() === usernameInput ||
+            u.nip.toLowerCase() === usernameInput
+        );
+      } else {
+        matchedUser = SEED_AUTH_FALLBACK.find(
+          (u) =>
+            u.username.toLowerCase() === usernameInput ||
+            u.nip.toLowerCase() === usernameInput
+        );
+      }
+
+      if (!matchedUser) {
+        return {
+          status: 401,
+          body: { error: 'Akun tidak ditemukan. Periksa kembali Username / NIP Anda.' },
+        };
+      }
+      if (!matchedUser.isActive) {
+        return {
+          status: 403,
+          body: { error: 'Akun ini sedang dinonaktifkan oleh Administrator sekolah.' },
+        };
+      }
+      if (matchedUser.password !== passwordInput) {
+        return {
+          status: 401,
+          body: { error: 'Kata sandi salah. Silakan periksa kembali kata sandi Anda.' },
+        };
+      }
+
+      const secret = await getOrCreateSigningSecret(pool, SHARED_SCOPE_KEY);
+      const token = createSchoolSessionToken(secret, {
+        uid: matchedUser.id,
+        username: matchedUser.username,
+        role: matchedUser.role === 'admin' ? 'admin' : 'guru',
+        scopeKey: SHARED_SCOPE_KEY,
+        exp: Date.now() + SCHOOL_TOKEN_TTL_MS,
+      });
+
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          token,
+          user: matchedUser,
+          scope: { kind: 'school', isAdmin: matchedUser.role === 'admin' },
+        },
+      };
+    }
+
+    const authHeader = req.authorizationHeader ?? '';
+    let scope: ResolvedScope | null = null;
+    if (authHeader.startsWith('School ')) {
+      const schoolToken = authHeader.slice('School '.length).trim();
+      scope = schoolToken ? await verifySchoolSessionToken(pool, schoolToken) : null;
+    } else {
+      const user = await verifyBearerToken(authHeader);
+      if (user) {
+        scope = await resolveScope(pool, user);
+      }
+    }
+
+    if (!scope) {
+      return {
+        status: 401,
+        body: { error: 'Unauthorized: Token autentikasi tidak valid atau belum masuk.' },
+      };
+    }
 
     if (req.method === 'GET') {
       const sinceParam = parsedUrl.searchParams.get('since');
@@ -651,7 +930,7 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
       const serverTime = timeRes.rows[0]?.server_time ?? new Date().toISOString();
 
       if (!sinceDate) {
-        const [wsRes, teachersRes, studentsRes, examsRes, resultsRes, activitiesRes] =
+        const [wsRes, teachersRes, studentsRes, examsRes, resultsRes, activitiesRes, delRes] =
           await Promise.all([
             pool.query('SELECT * FROM school_workspaces WHERE scope_key = $1 LIMIT 1', [scope.scopeKey]),
             pool.query('SELECT * FROM teachers WHERE scope_key = $1 ORDER BY created_at ASC', [scope.scopeKey]),
@@ -659,7 +938,24 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
             pool.query('SELECT * FROM exams WHERE scope_key = $1 ORDER BY updated_at DESC', [scope.scopeKey]),
             pool.query('SELECT * FROM scan_results WHERE scope_key = $1 ORDER BY updated_at DESC', [scope.scopeKey]),
             pool.query('SELECT * FROM activities WHERE scope_key = $1 ORDER BY timestamp DESC LIMIT 40', [scope.scopeKey]),
+            pool.query<{ entity_type: string; entity_id: string }>(
+              'SELECT entity_type, entity_id FROM sync_deletions WHERE scope_key = $1',
+              [scope.scopeKey]
+            ),
           ]);
+
+        const deletedIds = {
+          teachers: [] as string[],
+          students: [] as string[],
+          exams: [] as string[],
+          scanResults: [] as string[],
+        };
+        for (const row of delRes.rows) {
+          if (row.entity_type === 'teacher') deletedIds.teachers.push(row.entity_id);
+          if (row.entity_type === 'student') deletedIds.students.push(row.entity_id);
+          if (row.entity_type === 'exam') deletedIds.exams.push(row.entity_id);
+          if (row.entity_type === 'scan_result') deletedIds.scanResults.push(row.entity_id);
+        }
 
         const wsMapped = wsRes.rows[0] ? mapWorkspaceRow(wsRes.rows[0]) : null;
         return {
@@ -672,12 +968,14 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
             hasWorkspace: Boolean(wsMapped),
             schoolSettings: wsMapped?.schoolSettings ?? null,
             appearance: wsMapped?.appearance ?? null,
-            teachers: teachersRes.rows.map(mapTeacherRow),
+            teachers: teachersRes.rows.map((row) =>
+              mapTeacherRow(row, { isAdmin: scope.isAdmin, selfUid: scope.uid })
+            ),
             students: studentsRes.rows.map(mapStudentRow),
             exams: examsRes.rows.map(mapExamRow),
             scanResults: resultsRes.rows.map(mapScanResultRow),
             activities: activitiesRes.rows.map(mapActivityRow),
-            deletedIds: { teachers: [], students: [], exams: [], scanResults: [] },
+            deletedIds,
           },
         };
       }
@@ -740,7 +1038,9 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
           hasWorkspace: Boolean(wsMapped),
           schoolSettings: wsMapped?.schoolSettings ?? null,
           appearance: wsMapped?.appearance ?? null,
-          teachers: teachersRes.rows.map(mapTeacherRow),
+          teachers: teachersRes.rows.map((row) =>
+            mapTeacherRow(row, { isAdmin: scope.isAdmin, selfUid: scope.uid })
+          ),
           students: studentsRes.rows.map(mapStudentRow),
           exams: examsRes.rows.map(mapExamRow),
           scanResults: resultsRes.rows.map(mapScanResultRow),
@@ -749,8 +1049,6 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
         },
       };
     }
-
-    const payload = req.bodyText ? (JSON.parse(req.bodyText) as Record<string, unknown>) : {};
 
     if (req.method === 'POST' || req.method === 'PUT') {
       const action = payload.action;
@@ -786,6 +1084,59 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
             await upsertScanResult(client, scope, r as Record<string, unknown>);
           }
           const activities = Array.isArray(dbPayload.activities) ? dbPayload.activities.slice(0, 40) : [];
+          for (const a of activities) {
+            await upsertActivity(client, scope, a as Record<string, unknown>);
+          }
+        } else if (action === 'bootstrap_workspace') {
+          const existingWs = await client.query(
+            'SELECT 1 FROM school_workspaces WHERE scope_key = $1 LIMIT 1 FOR UPDATE',
+            [scope.scopeKey]
+          );
+          const dbPayload = (payload.db ?? {}) as Record<string, unknown>;
+          if (existingWs.rows.length === 0) {
+            const schoolSettings = (dbPayload.schoolSettings ?? {}) as Record<string, unknown>;
+            const appearance = dbPayload.appearance as Record<string, unknown> | undefined;
+            await upsertWorkspace(client, scope, schoolSettings, appearance);
+
+            const teachers = Array.isArray(dbPayload.users) ? dbPayload.users : [];
+            for (const t of teachers) {
+              await upsertTeacher(client, scope, t as Record<string, unknown>);
+            }
+            const students = Array.isArray(dbPayload.students) ? dbPayload.students : [];
+            await upsertStudentsBatch(client, scope, students as Record<string, unknown>[]);
+          }
+          const exams = Array.isArray(dbPayload.exams) ? dbPayload.exams : [];
+          for (const e of exams) {
+            await upsertExam(client, scope, e as Record<string, unknown>);
+          }
+          const scanResults = Array.isArray(dbPayload.scanResults) ? dbPayload.scanResults : [];
+          for (const r of scanResults) {
+            await upsertScanResult(client, scope, r as Record<string, unknown>);
+          }
+          const activities = Array.isArray(dbPayload.activities) ? dbPayload.activities.slice(0, 40) : [];
+          for (const a of activities) {
+            await upsertActivity(client, scope, a as Record<string, unknown>);
+          }
+        } else if (action === 'push_unpushed') {
+          const exams = Array.isArray(payload.exams) ? payload.exams : [];
+          for (const e of exams) {
+            await upsertExam(client, scope, e as Record<string, unknown>);
+          }
+          const scanResults = Array.isArray(payload.scanResults) ? payload.scanResults : [];
+          for (const r of scanResults) {
+            await upsertScanResult(client, scope, r as Record<string, unknown>);
+          }
+          if (scope.isAdmin || scope.kind === 'workspace') {
+            const teachers = Array.isArray(payload.teachers) ? payload.teachers : [];
+            for (const t of teachers) {
+              await upsertTeacher(client, scope, t as Record<string, unknown>);
+            }
+            const students = Array.isArray(payload.students) ? payload.students : [];
+            if (students.length > 0) {
+              await upsertStudentsBatch(client, scope, students as Record<string, unknown>[]);
+            }
+          }
+          const activities = Array.isArray(payload.activities) ? payload.activities.slice(0, 20) : [];
           for (const a of activities) {
             await upsertActivity(client, scope, a as Record<string, unknown>);
           }

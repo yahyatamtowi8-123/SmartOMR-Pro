@@ -102,7 +102,7 @@ export function getPool(): Pool {
       password,
       database,
       max: isServerless ? 5 : 10,
-      connectionTimeoutMillis: isServerless ? 9000 : 25000,
+      connectionTimeoutMillis: isServerless ? 5500 : 4500,
       idleTimeoutMillis: 20000,
       keepAlive: true,
       keepAliveInitialDelayMillis: 10000,
@@ -259,6 +259,12 @@ CREATE TABLE IF NOT EXISTS sync_deletions (
   entity_type TEXT NOT NULL,
   entity_id TEXT NOT NULL,
   deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS school_auth_secrets (
+  scope_key TEXT PRIMARY KEY,
+  secret TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_teachers_scope_updated ON teachers (scope_key, updated_at);

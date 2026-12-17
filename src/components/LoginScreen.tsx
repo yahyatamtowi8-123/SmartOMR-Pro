@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, Loader2, LogIn, Moon, ScanLine, Sun } from 'lucide-react';
+import { loginWithSchoolCredentials } from '../services/hybridSync';
 import { AppearanceSettings, SchoolSettings, UserAccount } from '../types/omr';
 import { AppearanceBackdrop } from './AppearanceBackdrop';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -8,7 +9,7 @@ interface LoginScreenProps {
   school: SchoolSettings;
   appearance: AppearanceSettings;
   users: UserAccount[];
-  onLoginSuccess: (user: UserAccount) => void | Promise<void>;
+  onLoginSuccess: (user: UserAccount, schoolToken?: string | null) => void | Promise<void>;
   onGoogleLogin?: () => Promise<void>;
   onToggleTheme: () => void;
 }
@@ -41,30 +42,42 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       return;
     }
 
-    const matched = users.find(
-      (u) =>
-        u.username.toLowerCase() === trimmedUser ||
-        u.nip.toLowerCase() === trimmedUser
-    );
-
-    if (!matched) {
-      setErrorMsg('Akun tidak ditemukan. Periksa kembali Username / NIP Anda.');
-      return;
-    }
-
-    if (!matched.isActive) {
-      setErrorMsg('Akun ini sedang dinonaktifkan oleh Administrator sekolah.');
-      return;
-    }
-
-    if (matched.password !== password) {
-      setErrorMsg('Kata sandi salah. Silakan periksa kembali kata sandi Anda.');
-      return;
-    }
-
     setLoginBusy(true);
     try {
-      await onLoginSuccess(matched);
+      const cloudRes = await loginWithSchoolCredentials(trimmedUser, password);
+      if (cloudRes.status === 'ok') {
+        await onLoginSuccess(cloudRes.user, cloudRes.token);
+        return;
+      }
+
+      if (cloudRes.status === 'rejected') {
+        setErrorMsg(cloudRes.error);
+        return;
+      }
+
+      // Offline / unconfigured Cloud SQL fallback to local user directory
+      const matched = users.find(
+        (u) =>
+          u.username.toLowerCase() === trimmedUser ||
+          u.nip.toLowerCase() === trimmedUser
+      );
+
+      if (!matched) {
+        setErrorMsg('Akun tidak ditemukan. Periksa kembali Username / NIP Anda.');
+        return;
+      }
+
+      if (!matched.isActive) {
+        setErrorMsg('Akun ini sedang dinonaktifkan oleh Administrator sekolah.');
+        return;
+      }
+
+      if (matched.password !== password) {
+        setErrorMsg('Kata sandi salah. Silakan periksa kembali kata sandi Anda.');
+        return;
+      }
+
+      await onLoginSuccess(matched, null);
     } finally {
       setLoginBusy(false);
     }

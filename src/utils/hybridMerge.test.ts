@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createInitialDatabase } from '../data/seedData.ts';
-import { HybridCloudPayload, mergeHybridPayload } from './hybridMerge.ts';
+import {
+  HybridCloudPayload,
+  findUnpushedLocalRecords,
+  mergeHybridPayload,
+  reconcileInitialHybridSync,
+} from './hybridMerge.ts';
 
 function makePayload(overrides: Partial<HybridCloudPayload> = {}): HybridCloudPayload {
   return {
@@ -171,4 +176,87 @@ test('mergeHybridPayload syncs remote custom background and explicit logo cleari
 
   assert.equal(next.schoolSettings.schoolLogoDataUrl, null);
   assert.equal(next.appearance?.customBackgroundImageDataUrl, 'data:image/png;base64,newbg');
+});
+
+test('reconcileInitialHybridSync preserves unpushed second exam for Budi Santoso while applying remote appearance', () => {
+  const local = createInitialDatabase();
+  const seedExam = local.exams[0]!;
+  const budiSecondExam = {
+    ...seedExam,
+    id: 'exm-budi-2',
+    name: 'Ujian Akhir Semester Fisika',
+    subject: 'Fisika',
+    updatedAt: '2026-12-16T10:00:00.000Z',
+  };
+  const deletedRemoteExam = {
+    ...seedExam,
+    id: 'exm-deleted-remote',
+    name: 'Ujian Sudah Dihapus',
+  };
+  local.exams = [budiSecondExam, seedExam, deletedRemoteExam];
+
+  const remotePayload = makePayload({
+    incremental: false,
+    hasWorkspace: true,
+    schoolSettings: {
+      ...local.schoolSettings,
+      schoolName: 'SMA Nusantara Terpadu',
+    },
+    appearance: {
+      themeMode: 'dark',
+      colorPalette: 'indigo',
+    },
+    exams: [seedExam],
+    deletedIds: {
+      teachers: [],
+      students: [],
+      exams: ['exm-deleted-remote'],
+      scanResults: [],
+    },
+  });
+
+  const { mergedDb, unpushed, hasUnpushed } = reconcileInitialHybridSync(local, remotePayload, {
+    isAdmin: false,
+    userId: 'usr-guru-1',
+  });
+
+  assert.equal(hasUnpushed, true);
+  assert.deepEqual(
+    unpushed.exams.map((e) => e.id),
+    ['exm-budi-2']
+  );
+  assert.equal(mergedDb.schoolSettings.schoolName, 'SMA Nusantara Terpadu');
+  assert.equal(mergedDb.appearance?.themeMode, 'dark');
+  assert.equal(mergedDb.appearance?.colorPalette, 'indigo');
+  assert.equal(mergedDb.exams.filter((e) => e.teacherId === 'usr-guru-1').length, 2);
+  assert.ok(mergedDb.exams.some((e) => e.id === 'exm-budi-2'));
+  assert.ok(!mergedDb.exams.some((e) => e.id === 'exm-deleted-remote'));
+});
+
+test('findUnpushedLocalRecords detects locally edited exam with newer updatedAt timestamp', () => {
+  const local = createInitialDatabase();
+  const newerLocalExam = {
+    ...local.exams[0]!,
+    name: 'PTS Matematika (Revisi Lokal)',
+    updatedAt: '2026-12-17T08:00:00.000Z',
+  };
+  const olderRemoteExam = {
+    ...local.exams[0]!,
+    name: 'PTS Matematika (Lama)',
+    updatedAt: '2026-12-17T07:00:00.000Z',
+  };
+  local.exams = [newerLocalExam];
+
+  const unpushed = findUnpushedLocalRecords(
+    local,
+    makePayload({
+      incremental: false,
+      hasWorkspace: true,
+      exams: [olderRemoteExam],
+    }),
+    { isAdmin: false, userId: 'usr-guru-1' }
+  );
+
+  assert.equal(unpushed.exams.length, 1);
+  assert.equal(unpushed.exams[0]?.name, 'PTS Matematika (Revisi Lokal)');
 });

@@ -36,6 +36,7 @@ interface AppShellProps {
   onLogout: () => void;
   logoutBusy?: boolean;
   firebaseUser?: User | null;
+  cloudSyncActive?: boolean;
   onGoogleConnect?: () => Promise<void>;
   onCloudPush?: () => Promise<void>;
   onCloudPull?: () => Promise<void>;
@@ -55,6 +56,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   onLogout,
   logoutBusy = false,
   firebaseUser,
+  cloudSyncActive = false,
   onGoogleConnect,
   onCloudPush,
   onCloudPull,
@@ -248,7 +250,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 >
                   <Cloud className="h-3.5 w-3.5 text-[var(--app-accent-text)]" />
                   <span className="hidden sm:inline">
-                    {firebaseUser ? 'Cloud & Sheets' : 'Google Sync'}
+                    {firebaseUser || cloudSyncActive ? 'Cloud & Sheets' : 'Google Sync'}
                   </span>
                 </button>
 
@@ -332,6 +334,15 @@ export const AppShell: React.FC<AppShellProps> = ({
                     {firebaseUser.email} · Sinkronisasi otomatis Cloud SQL &amp; sinyal real-time aktif
                   </p>
                 </div>
+              ) : cloudSyncActive ? (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs dark:border-emerald-900 dark:bg-emerald-950/40">
+                  <p className="font-semibold text-emerald-900 dark:text-emerald-200">
+                    Sinkronisasi Otomatis Cloud SQL Aktif
+                  </p>
+                  <p className="mt-0.5 text-emerald-700 dark:text-emerald-400">
+                    Data &amp; tampilan sekolah tersinkron otomatis ke Cloud SQL PostgreSQL. Hubungkan akun Google jika ingin memakai ekspor Google Sheets.
+                  </p>
+                </div>
               ) : (
                 <p className="text-xs text-slate-600 dark:text-slate-300">
                   Masuk dengan akun Google untuk mengaktifkan sinkronisasi otomatis Cloud SQL antar perangkat serta ekspor/impor Google Sheets.
@@ -346,7 +357,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 />
               )}
 
-              {firebaseUser && (
+              {(firebaseUser || cloudSyncActive) && (
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <button
                     type="button"

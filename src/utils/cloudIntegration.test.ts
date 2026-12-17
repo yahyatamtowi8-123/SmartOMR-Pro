@@ -109,4 +109,31 @@ test('isDatabaseConnectivityError detects pg timeout and unexpected termination 
   assert.equal(isDatabaseConnectivityError(validationErr), false);
 });
 
+test('automatic sync supports username/password school auth and public appearance across AI Studio and Netlify', () => {
+  const dbTs = fs.readFileSync(
+    path.resolve(process.cwd(), 'netlify/functions/_lib/db.ts'),
+    'utf8'
+  );
+  const syncServiceTs = fs.readFileSync(
+    path.resolve(process.cwd(), 'netlify/functions/_lib/omrSyncService.ts'),
+    'utf8'
+  );
+  const hybridClientTs = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/services/hybridSync.ts'),
+    'utf8'
+  );
+
+  assert.ok(dbTs.includes('CREATE TABLE IF NOT EXISTS school_auth_secrets'));
+  assert.ok(syncServiceTs.includes("parsedUrl.searchParams.get('mode') === 'public'"));
+  assert.ok(syncServiceTs.includes("payload.action === 'login'"));
+  assert.ok(syncServiceTs.includes("action === 'bootstrap_workspace'"));
+  assert.ok(syncServiceTs.includes("action === 'push_unpushed'"));
+  assert.ok(syncServiceTs.includes("authHeader.startsWith('School ')"));
+
+  assert.ok(hybridClientTs.includes('fetchPublicSchoolAppearance'));
+  assert.ok(hybridClientTs.includes('loginWithSchoolCredentials'));
+  assert.ok(hybridClientTs.includes('pushUnpushedToHybridCloud'));
+  assert.ok(hybridClientTs.includes('School ${authInput.token}'));
+});
+
 
