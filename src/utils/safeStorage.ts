@@ -1,8 +1,10 @@
 import { createInitialDatabase, DEFAULT_APPEARANCE } from '../data/seedData';
 import { AppDatabase, AuthSession } from '../types/omr';
 
-const DB_STORAGE_KEY = 'smartomr_pro_db_v1';
-const SESSION_STORAGE_KEY = 'smartomr_pro_session_v1';
+const DB_STORAGE_KEY = 'smartomr_pro_db_v2';
+const SESSION_STORAGE_KEY = 'smartomr_pro_session_v2';
+const LEGACY_DB_STORAGE_KEY = 'smartomr_pro_db_v1';
+const LEGACY_SESSION_STORAGE_KEY = 'smartomr_pro_session_v1';
 const IDB_NAME = 'smartomr_pro_media_v1';
 const IDB_STORE = 'scan_images';
 
@@ -225,6 +227,13 @@ export async function resetAllStorageToFactory(): Promise<AppDatabase> {
   const seed = createInitialDatabase();
   saveSessionSafely(null);
   saveDatabaseSafely(seed);
+  try {
+    window.localStorage.removeItem(LEGACY_DB_STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    window.sessionStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore legacy cleanup errors
+  }
   try {
     const db = await openMediaDb();
     if (db) {

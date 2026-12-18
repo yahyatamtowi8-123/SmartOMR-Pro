@@ -215,7 +215,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <span className="hidden text-xs font-medium text-slate-500 md:inline whitespace-nowrap dark:text-slate-400">
-              {school.academicYear} · {school.semester}
+              {school.academicYear ? `${school.academicYear} · ${school.semester}` : `Semester ${school.semester}`}
             </span>
 
             {isAdmin && (

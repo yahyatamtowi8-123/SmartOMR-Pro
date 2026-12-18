@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInitialDatabase } from '../data/seedData';
+import { createTestSeedDatabase } from './testFixtures';
 import { BubbleReadState } from '../types/omr';
 import { buildLjkGeometry } from './ljkLayout';
 import {
@@ -10,7 +10,7 @@ import {
 } from './omrImageProcessor';
 
 test('OMR engine detects 4 anchors, warps tilted virtual A4 LJK, and reads 10-digit leading-zero NISN + all answers accurately', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const exam = { ...db.exams[0], packageMode: 'multi' as const, paperSize: 'a4' as const };
   const targetNisn = '0084512390';
   const targetAnswers: BubbleReadState[] = [
@@ -39,7 +39,7 @@ test('OMR engine detects 4 anchors, warps tilted virtual A4 LJK, and reads 10-di
 });
 
 test('OMR engine detects 4 anchors and reads tilted Half-A4 (A5 148x210mm) 50-question LJK with leading-zero NISN', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const targetAnswers: BubbleReadState[] = Array.from({ length: 50 }, (_, idx) => {
     if (idx === 17) return 'KOSONG';
     if (idx === 42) return 'GANDA';
@@ -77,7 +77,7 @@ test('OMR engine detects 4 anchors and reads tilted Half-A4 (A5 148x210mm) 50-qu
 });
 
 test('OMR engine detects answers accurately under dim uneven lighting with lowLightBoost', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const exam = { ...db.exams[0], paperSize: 'a4' as const };
   const targetNisn = '0086321045';
   const targetAnswers: BubbleReadState[] = db.exams[0].answerKeys.A as BubbleReadState[];
@@ -111,7 +111,7 @@ test('OMR engine detects answers accurately under dim uneven lighting with lowLi
 });
 
 test('OMR engine rejects heavy printed empty-bubble letters and detects 2B shading even next to erased smudges', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const exam = { ...db.exams[0], paperSize: 'a4' as const };
   const targetNisn = '0078901234';
   const targetAnswers: BubbleReadState[] = [
@@ -175,7 +175,7 @@ test('OMR engine rejects heavy printed empty-bubble letters and detects 2B shadi
 });
 
 test('OMR engine compensates for +7px/+6px sheet grid drift and dark desk corners on Half-A4', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const exam = {
     ...db.exams[0],
     questionCount: 40 as const,
@@ -229,7 +229,7 @@ test('OMR engine compensates for +7px/+6px sheet grid drift and dark desk corner
 });
 
 test('OMR engine detects portrait A4 LJK framed inside 16:9 Desktop webcam on dark wood desk', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const exam = { ...db.exams[0], packageMode: 'single' as const, paperSize: 'a4' as const };
   const targetNisn = '0085129034';
   const targetAnswers: BubbleReadState[] = [
@@ -287,7 +287,7 @@ test('OMR engine detects portrait A4 LJK framed inside 16:9 Desktop webcam on da
 });
 
 test('OMR engine reads realistic classroom-glare 2B pencil graphite shading at standard sensitivity', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const exam = { ...db.exams[0], packageMode: 'single' as const, paperSize: 'a4' as const };
   const targetNisn = '0089441205';
   const targetAnswers: BubbleReadState[] = [
@@ -325,7 +325,7 @@ test('OMR engine reads realistic classroom-glare 2B pencil graphite shading at s
 });
 
 test('OMR engine recovers 4th corner via parallelogram when one corner is obscured by glare/thumb', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const exam = { ...db.exams[0], packageMode: 'single' as const, paperSize: 'a4' as const };
   const targetNisn = '0081122334';
   const targetAnswers: BubbleReadState[] = [
@@ -365,7 +365,7 @@ test('OMR engine recovers 4th corner via parallelogram when one corner is obscur
 });
 
 test('OMR engine detects blue ballpoint pen marks on warm paper while keeping empty printed circles KOSONG', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const exam = { ...db.exams[0], packageMode: 'multi' as const, paperSize: 'a4' as const };
   const targetNisn = '0085566778';
   const blankExamAnswers: BubbleReadState[] = Array(exam.questionCount).fill('KOSONG');
@@ -430,7 +430,7 @@ test('OMR engine detects blue ballpoint pen marks on warm paper while keeping em
 });
 
 test('OMR engine detects Multi-Paket C accurately even under +6px/+5px sheet drift', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const exam = { ...db.exams[0], packageMode: 'multi' as const, paperSize: 'a4' as const };
   const targetNisn = '0090011223';
   const targetAnswers: BubbleReadState[] = db.exams[0].answerKeys.C as BubbleReadState[];

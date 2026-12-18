@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createInitialDatabase } from '../data/seedData.ts';
+import { createTestSeedDatabase } from './testFixtures.ts';
 import {
   HybridCloudPayload,
   findUnpushedLocalRecords,
@@ -32,7 +33,7 @@ function makePayload(overrides: Partial<HybridCloudPayload> = {}): HybridCloudPa
 }
 
 test('mergeHybridPayload preserves local data when remote workspace does not exist yet', () => {
-  const prev = createInitialDatabase();
+  const prev = createTestSeedDatabase();
   const next = mergeHybridPayload(
     prev,
     makePayload({
@@ -47,7 +48,7 @@ test('mergeHybridPayload preserves local data when remote workspace does not exi
 });
 
 test('mergeHybridPayload full sync hydrates records while preserving custom background dataUrl', () => {
-  const prev = createInitialDatabase();
+  const prev = createTestSeedDatabase();
   const prevWithBg = {
     ...prev,
     appearance: {
@@ -91,7 +92,7 @@ test('mergeHybridPayload full sync hydrates records while preserving custom back
 });
 
 test('mergeHybridPayload incremental sync upserts updates and applies deletion tombstones', () => {
-  const prev = createInitialDatabase();
+  const prev = createTestSeedDatabase();
   const existingExam = prev.exams[0]!;
   const existingStudent = prev.students[0]!;
   const deletedStudent = prev.students[1]!;
@@ -145,7 +146,7 @@ test('mergeHybridPayload incremental sync upserts updates and applies deletion t
 });
 
 test('mergeHybridPayload syncs remote custom background and explicit logo clearing across devices', () => {
-  const prev = createInitialDatabase();
+  const prev = createTestSeedDatabase();
   const prevWithLogoAndBg = {
     ...prev,
     schoolSettings: {
@@ -179,7 +180,7 @@ test('mergeHybridPayload syncs remote custom background and explicit logo cleari
 });
 
 test('reconcileInitialHybridSync preserves unpushed second exam for Budi Santoso while applying remote appearance', () => {
-  const local = createInitialDatabase();
+  const local = createTestSeedDatabase();
   const seedExam = local.exams[0]!;
   const budiSecondExam = {
     ...seedExam,
@@ -234,7 +235,7 @@ test('reconcileInitialHybridSync preserves unpushed second exam for Budi Santoso
 });
 
 test('findUnpushedLocalRecords detects locally edited exam with newer updatedAt timestamp', () => {
-  const local = createInitialDatabase();
+  const local = createTestSeedDatabase();
   const newerLocalExam = {
     ...local.exams[0]!,
     name: 'PTS Matematika (Revisi Lokal)',
@@ -259,4 +260,21 @@ test('findUnpushedLocalRecords detects locally edited exam with newer updatedAt 
 
   assert.equal(unpushed.exams.length, 1);
   assert.equal(unpushed.exams[0]?.name, 'PTS Matematika (Revisi Lokal)');
+});
+
+test('createInitialDatabase starts empty before manual entry with schoolName SMA NEGERI 1 KABUN', () => {
+  const initial = createInitialDatabase();
+
+  assert.equal(initial.schoolSettings.schoolName, 'SMA NEGERI 1 KABUN');
+  assert.equal(initial.schoolSettings.departmentName, '');
+  assert.equal(initial.schoolSettings.schoolAddress, '');
+  assert.equal(initial.schoolSettings.academicYear, '');
+  assert.equal(initial.schoolSettings.principalName, '');
+  assert.equal(initial.schoolSettings.principalNip, '');
+  assert.equal(initial.users.filter((u) => u.role === 'guru').length, 0);
+  assert.equal(initial.users.filter((u) => u.role === 'admin').length, 1);
+  assert.equal(initial.students.length, 0);
+  assert.equal(initial.exams.length, 0);
+  assert.equal(initial.scanResults.length, 0);
+  assert.equal(initial.activities.length, 0);
 });

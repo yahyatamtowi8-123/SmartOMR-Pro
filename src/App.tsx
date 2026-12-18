@@ -330,7 +330,19 @@ export default function App() {
           ) ??
           currentDb.users[0];
 
-        if (!matchedUser) return prevSession;
+        if (!matchedUser) {
+          const fallbackRole = resolvedScope.isAdmin ? 'admin' : 'guru';
+          const fallbackSession: AuthSession = {
+            userId: fbUser.uid || (fallbackRole === 'admin' ? 'usr-admin-1' : 'usr-google-user'),
+            username: fbUser.email ?? 'google-user',
+            role: fallbackRole,
+            fullName: fbUser.displayName || fbUser.email || 'Pengguna Google',
+            nip: '',
+            loggedInAt: new Date().toISOString(),
+          };
+          saveSessionSafely(fallbackSession);
+          return fallbackSession;
+        }
         const autoSession: AuthSession = {
           userId: matchedUser.id,
           username: fbUser.email ?? matchedUser.username,
@@ -639,21 +651,28 @@ export default function App() {
       setSchoolToken(null);
       setLoginThemeOverride(null);
 
-      if (matchedUser) {
-        const displaySession: AuthSession = {
-          userId: matchedUser.id,
-          username: user.email ?? matchedUser.username,
-          role: isBootstrapAdmin ? 'admin' : matchedUser.role,
-          fullName: user.displayName || matchedUser.fullName,
-          nip: matchedUser.nip,
-          loggedInAt: new Date().toISOString(),
-        };
-        setSession(displaySession);
-        saveSessionSafely(displaySession);
-        setAdminMenuId('dashboard');
-        setGuruMenuId('dashboard');
-        setOpenCreateExam(false);
-      }
+      const displaySession: AuthSession = matchedUser
+        ? {
+            userId: matchedUser.id,
+            username: user.email ?? matchedUser.username,
+            role: isBootstrapAdmin ? 'admin' : matchedUser.role,
+            fullName: user.displayName || matchedUser.fullName,
+            nip: matchedUser.nip,
+            loggedInAt: new Date().toISOString(),
+          }
+        : {
+            userId: user.uid || (isBootstrapAdmin ? 'usr-admin-1' : 'usr-google-user'),
+            username: user.email ?? 'google-user',
+            role: isBootstrapAdmin ? 'admin' : 'guru',
+            fullName: user.displayName || user.email || 'Pengguna Google',
+            nip: '',
+            loggedInAt: new Date().toISOString(),
+          };
+      setSession(displaySession);
+      saveSessionSafely(displaySession);
+      setAdminMenuId('dashboard');
+      setGuruMenuId('dashboard');
+      setOpenCreateExam(false);
 
       setFirebaseUser(user);
     } finally {

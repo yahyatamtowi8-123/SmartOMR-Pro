@@ -49,7 +49,7 @@ export interface UnpushedLocalRecords {
 const SEED_USER_IDS = new Set(SEED_USERS.map((u) => u.id));
 const SEED_STUDENT_IDS = new Set(SEED_STUDENTS.map((s) => s.id));
 const SEED_EXAM_IDS = new Set(SEED_EXAMS.map((e) => e.id));
-const SEED_RESULT_IDS = new Set(['scn-seed-1', 'scn-seed-2', 'scn-seed-3']);
+const SEED_RESULT_IDS = new Set<string>();
 
 function upsertById<T extends { id: string }>(
   existing: T[],

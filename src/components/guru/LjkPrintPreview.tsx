@@ -229,7 +229,7 @@ export const LjkPrintPreview: React.FC<LjkPrintPreviewProps> = ({
               fontSize={isHalf ? 2.2 : 2.8}
               fill="#475569"
             >
-              {activeExam.subject} · TA {school.academicYear} ({school.semester})
+              {activeExam.subject} · {school.academicYear ? `TA ${school.academicYear} (${school.semester})` : `Semester ${school.semester}`}
             </text>
             <line
               x1={isHalf ? 15 : 22}

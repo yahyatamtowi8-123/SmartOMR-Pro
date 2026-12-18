@@ -85,7 +85,7 @@ export const BackupRestorePanel: React.FC<BackupRestorePanelProps> = ({
     setConfirmWord('');
     setStatusMsg({
       type: 'ok',
-      text: 'Aplikasi berhasil dikembalikan ke data demo bawaan pabrik.',
+      text: 'Aplikasi berhasil dikembalikan ke kondisi awal kosong.',
     });
   };
 
@@ -192,7 +192,7 @@ export const BackupRestorePanel: React.FC<BackupRestorePanelProps> = ({
           </div>
 
           <p className="mt-3 text-xs leading-relaxed text-slate-600 sm:mt-4 sm:text-sm dark:text-slate-400">
-            Tindakan ini akan menghapus seluruh data ujian, hasil koreksi, siswa tambahan, dan mengembalikan aplikasi ke data demo awal.
+            Tindakan ini akan menghapus seluruh data guru tambahan, siswa, ujian, dan hasil koreksi lalu mengembalikan aplikasi ke kondisi awal kosong.
           </p>
 
           <form onSubmit={handleReset} className="mt-4 space-y-3.5 sm:space-y-4">
@@ -203,7 +203,7 @@ export const BackupRestorePanel: React.FC<BackupRestorePanelProps> = ({
                 onChange={(e) => setConfirmCheck(e.target.checked)}
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 text-rose-700"
               />
-              <span>Saya memahami seluruh data saat ini akan diganti dengan data demo bawaan.</span>
+              <span>Saya memahami seluruh data saat ini akan dikosongkan ke pengaturan awal aplikasi.</span>
             </label>
 
             <div>

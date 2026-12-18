@@ -74,7 +74,7 @@ export function generateLjkTemplatePdf(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(isHalf ? 6.8 : 8.5);
   doc.text(
-    `${exam.subject}  |  TA ${school.academicYear} (${school.semester})`,
+    `${exam.subject}  |  ${school.academicYear ? `TA ${school.academicYear} (${school.semester})` : `Semester ${school.semester}`}`,
     midX,
     isHalf ? 24.2 : 34.5,
     { align: 'center' }
@@ -409,7 +409,11 @@ export function exportExamReportToPdf(
   doc.text(`Mata Pelajaran: ${exam.subject}`, 15, 45.5);
   doc.text(`Tanggal / KKM: ${exam.examDate} / ${exam.kkm}`, 15, 50);
 
-  doc.text(`Tahun Pelajaran: ${school.academicYear} (${school.semester})`, 125, 41);
+  doc.text(
+    `Tahun Pelajaran: ${school.academicYear ? `${school.academicYear} (${school.semester})` : school.semester}`,
+    125,
+    41
+  );
   doc.text(`Peserta Terpindai: ${summary.totalScanned} siswa`, 125, 45.5);
   doc.text(
     `Rata-rata: ${summary.averageScore} | Ketuntasan: ${summary.passRatePercent}%`,

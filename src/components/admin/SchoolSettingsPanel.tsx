@@ -165,9 +165,9 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
               <input
                 id="cfg-dept"
                 type="text"
-                required
                 value={form.departmentName}
                 onChange={(e) => setForm({ ...form, departmentName: e.target.value })}
+                placeholder="Contoh: DINAS PENDIDIKAN PROVINSI RIAU"
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
@@ -182,6 +182,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                 required
                 value={form.schoolName}
                 onChange={(e) => setForm({ ...form, schoolName: e.target.value })}
+                placeholder="SMA NEGERI 1 KABUN"
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
@@ -193,9 +194,9 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
               <input
                 id="cfg-addr"
                 type="text"
-                required
                 value={form.schoolAddress}
                 onChange={(e) => setForm({ ...form, schoolAddress: e.target.value })}
+                placeholder="Masukkan alamat lengkap sekolah"
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
@@ -208,10 +209,9 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                 <input
                   id="cfg-year"
                   type="text"
-                  required
                   value={form.academicYear}
                   onChange={(e) => setForm({ ...form, academicYear: e.target.value })}
-                  placeholder="2026/2027"
+                  placeholder="Contoh: 2026/2027"
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
@@ -239,9 +239,9 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
               <input
                 id="cfg-kepsek"
                 type="text"
-                required
                 value={form.principalName}
                 onChange={(e) => setForm({ ...form, principalName: e.target.value })}
+                placeholder="Masukkan nama & gelar kepala sekolah"
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
@@ -255,6 +255,7 @@ export const SchoolSettingsPanel: React.FC<SchoolSettingsPanelProps> = ({
                 type="text"
                 value={form.principalNip}
                 onChange={(e) => setForm({ ...form, principalNip: e.target.value })}
+                placeholder="Masukkan NIP kepala sekolah"
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>

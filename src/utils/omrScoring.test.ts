@@ -8,7 +8,7 @@ import {
   normalizeNisn,
   parseAnswerKeyString,
 } from './omrScoring';
-import { createInitialDatabase } from '../data/seedData';
+import { createTestSeedDatabase } from './testFixtures';
 import { BubbleReadState } from '../types/omr';
 
 test('normalizeNisn preserves leading zeros and enforces 10-digit padding', () => {
@@ -19,7 +19,7 @@ test('normalizeNisn preserves leading zeros and enforces 10-digit padding', () =
 });
 
 test('calculateExamScore handles scale100, bonus questions, and zero division safely', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const exam = db.exams[0];
 
   // Zero-question guard
@@ -47,7 +47,7 @@ test('calculateExamScore handles scale100, bonus questions, and zero division sa
 });
 
 test('calculateExamScore supports custom scoring mode (+4 / -1 / 0)', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const exam = {
     ...db.exams[0],
     scoring: { mode: 'custom' as const, correctPoints: 4, wrongPoints: -1, blankPoints: 0 },
@@ -74,7 +74,7 @@ test('computeExamSummary guards empty results without NaN or Infinity', () => {
 });
 
 test('computeItemAnalysis classifies difficulty and distractor distribution', () => {
-  const db = createInitialDatabase();
+  const db = createTestSeedDatabase();
   const exam = db.exams[0];
   const analysis = computeItemAnalysis(exam, db.scanResults);
   assert.equal(analysis.length, 20);
