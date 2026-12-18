@@ -43,7 +43,7 @@ import { requireUser } from "./auth"
 import { db } from "./db"
 import { channelMembers, messages, type Message } from "./schema"
 
-export const realtime = createRealtime({ secret: process.env.NEON_REALTIME_SECRET!, db: "neondb", adapter: drizzleAdapter() })
+export const realtime = createRealtime({ secret: process.env.NEON_REALTIME_SECRET!, db: "<database-name>", adapter: drizzleAdapter() })
 
 // Each selected key must match its column name
 export function messagesQuery(userId: string, channelId: number) {

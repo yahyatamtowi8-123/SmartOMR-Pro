@@ -56,7 +56,7 @@ const SUPPORT_CHANNEL_ID = 2
 const realtime = createRealtime({
   url: process.env.NEON_REALTIME_URL!,
   secret: process.env.NEON_REALTIME_SECRET!,
-  db: "neondb",
+  db: "<database-name>",
   adapter: drizzleAdapter()
 })
 
@@ -474,7 +474,7 @@ import { drizzleAdapter } from "@neon/realtime-drizzle"
 
 export const realtime = createRealtime({
   secret: process.env.NEON_REALTIME_SECRET!,
-  db: "neondb",
+  db: "<database-name>",
   adapter: drizzleAdapter(),
   debugMode: process.env.NODE_ENV === "development"
 })
