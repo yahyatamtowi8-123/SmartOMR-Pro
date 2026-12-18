@@ -278,3 +278,30 @@ test('createInitialDatabase starts empty before manual entry with schoolName SMA
   assert.equal(initial.scanResults.length, 0);
   assert.equal(initial.activities.length, 0);
 });
+
+test('mergeHybridPayload full sync clears stale local activities when remote workspace has zero activities', () => {
+  const base = createTestSeedDatabase();
+  const prev = {
+    ...base,
+    activities: [
+      {
+        id: 'act-stale-1',
+        actorName: 'Admin',
+        actorRole: 'admin' as const,
+        description: 'Log lama',
+        timestamp: '2026-12-10T00:00:00.000Z',
+      },
+    ],
+  };
+
+  const next = mergeHybridPayload(
+    prev,
+    makePayload({
+      incremental: false,
+      hasWorkspace: true,
+      activities: [],
+    })
+  );
+
+  assert.equal(next.activities.length, 0);
+});

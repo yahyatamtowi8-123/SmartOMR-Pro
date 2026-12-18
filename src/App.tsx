@@ -35,6 +35,7 @@ import {
   HybridAuthCredentials,
   HybridSyncScope,
   bootstrapWorkspaceToHybridCloud,
+  clearPendingHybridMutations,
   deleteExamFromHybridCloud,
   deleteScanResultFromHybridCloud,
   deleteStudentsFromHybridCloud,
@@ -72,7 +73,11 @@ import {
   UserAccount,
 } from './types/omr';
 import { applyAppearanceToDocument } from './utils/appearanceHelpers';
-import { mergeHybridPayload, reconcileInitialHybridSync } from './utils/hybridMerge';
+import {
+  HybridCloudPayload,
+  mergeHybridPayload,
+  reconcileInitialHybridSync,
+} from './utils/hybridMerge';
 import {
   loadDatabaseSafely,
   loadSessionSafely,
@@ -130,6 +135,8 @@ export default function App() {
 
   const dbRef = useRef(db);
   dbRef.current = db;
+  const sessionRef = useRef<AuthSession | null>(session);
+  sessionRef.current = session;
   const firebaseUserRef = useRef<User | null>(firebaseUser);
   firebaseUserRef.current = firebaseUser;
   const activeSyncAuthRef = useRef<HybridAuthCredentials | null>(activeSyncAuth);
@@ -199,13 +206,13 @@ export default function App() {
       appearanceTimerRef.current = null;
     }
     const pending = pendingAppearanceRef.current;
-    const syncAuth = activeSyncAuthRef.current;
-    if (pending && syncAuth) {
+    if (pending && sessionRef.current) {
       pendingAppearanceRef.current = null;
       await saveAppearanceToHybridCloud(
-        syncAuth,
+        activeSyncAuthRef.current,
         dbRef.current.schoolSettings,
-        pending
+        pending,
+        { queueIfUnauthenticated: true }
       ).catch((err) => console.warn('Hybrid appearance sync queued:', err));
     }
   }, []);
@@ -223,19 +230,62 @@ export default function App() {
       appearanceTimerRef.current = window.setTimeout(() => {
         appearanceTimerRef.current = null;
         void flushPendingAppearanceSync();
-      }, 700);
+      }, 300);
     },
     [flushPendingAppearanceSync, updateDatabase]
   );
 
+  // Flush pending debounced appearance edits if tab closes or goes hidden
+  useEffect(() => {
+    const onPageHide = () => {
+      if (pendingAppearanceRef.current) {
+        void flushPendingAppearanceSync();
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, [flushPendingAppearanceSync]);
+
+  // Keep multiple tabs on the same browser synchronized instantly
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'smartomr_pro_db_v2' && event.newValue) {
+        const reloaded = loadDatabaseSafely();
+        setDb(reloaded.db);
+      } else if (event.key === 'smartomr_pro_session_v2') {
+        setSession(loadSessionSafely());
+      } else if (event.key === 'smartomr_school_token_v1') {
+        setSchoolToken(loadStoredSchoolToken());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   // Sync public school branding & appearance while on LoginScreen (before login)
   useEffect(() => {
-    if (!authReady || activeSyncAuth) return;
+    if (!authReady || session || activeSyncAuth) return;
     let cancelled = false;
+    let retryTimerId: number | undefined;
+    let retryAttempts = 0;
 
     const pullPublicBranding = async () => {
       const res = await fetchPublicSchoolAppearance();
-      if (cancelled || !res.configured || res.unavailable || !res.hasWorkspace) return;
+      if (cancelled) return;
+      if (!res.configured) return;
+      if (res.unavailable) {
+        if (retryAttempts < 5) {
+          retryAttempts += 1;
+          const delayMs = Math.min(15000, retryAttempts * 4000);
+          if (retryTimerId) window.clearTimeout(retryTimerId);
+          retryTimerId = window.setTimeout(() => {
+            if (!cancelled) void pullPublicBranding();
+          }, delayMs);
+        }
+        return;
+      }
+      retryAttempts = 0;
+      if (!res.hasWorkspace) return;
       setLoginThemeOverride(null);
       updateDatabase((prev) => ({
         ...prev,
@@ -264,17 +314,31 @@ export default function App() {
     };
 
     void pullPublicBranding();
-    const onFocus = () => {
-      if (!cancelled) void pullPublicBranding();
+    const onVisibleOrFocus = () => {
+      if (!cancelled && document.visibilityState !== 'hidden') {
+        void pullPublicBranding();
+      }
     };
-    window.addEventListener('focus', onFocus);
+    const pollId = window.setInterval(() => {
+      if (!cancelled && document.visibilityState === 'visible' && navigator.onLine !== false) {
+        void pullPublicBranding();
+      }
+    }, 15000);
+
+    window.addEventListener('focus', onVisibleOrFocus);
+    window.addEventListener('online', onVisibleOrFocus);
+    document.addEventListener('visibilitychange', onVisibleOrFocus);
     return () => {
       cancelled = true;
-      window.removeEventListener('focus', onFocus);
+      if (retryTimerId) window.clearTimeout(retryTimerId);
+      window.clearInterval(pollId);
+      window.removeEventListener('focus', onVisibleOrFocus);
+      window.removeEventListener('online', onVisibleOrFocus);
+      document.removeEventListener('visibilitychange', onVisibleOrFocus);
     };
-  }, [authReady, activeSyncAuth, updateDatabase]);
+  }, [authReady, session, activeSyncAuth, updateDatabase]);
 
-  // Silently acquire Cloud SQL school session token when an offline/local session is restored
+  // Silently acquire Cloud SQL school session token when an offline/local session is restored (with automatic retry)
   useEffect(() => {
     if (!authReady || !session || firebaseUser || schoolToken) return;
     const localAccount = dbRef.current.users.find(
@@ -283,13 +347,50 @@ export default function App() {
     if (!localAccount || !localAccount.password) return;
 
     let cancelled = false;
-    void loginWithSchoolCredentials(localAccount.username, localAccount.password).then((res) => {
-      if (cancelled || res.status !== 'ok') return;
-      saveStoredSchoolToken(res.token);
-      setSchoolToken(res.token);
-    });
+    let inFlight = false;
+    let retryTimerId: number | undefined;
+    let retryCount = 0;
+
+    const attemptAcquireToken = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const res = await loginWithSchoolCredentials(localAccount.username, localAccount.password);
+        if (cancelled) return;
+        if (res.status === 'ok') {
+          saveStoredSchoolToken(res.token);
+          setSchoolToken(res.token);
+          return;
+        }
+        if (res.status === 'rejected') {
+          return;
+        }
+        retryCount += 1;
+        const delayMs = Math.min(20000, Math.max(5000, retryCount * 4000));
+        if (retryTimerId) window.clearTimeout(retryTimerId);
+        retryTimerId = window.setTimeout(() => {
+          if (!cancelled) void attemptAcquireToken();
+        }, delayMs);
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void attemptAcquireToken();
+    const onReconnectTrigger = () => {
+      if (!cancelled && document.visibilityState !== 'hidden') {
+        void attemptAcquireToken();
+      }
+    };
+    window.addEventListener('focus', onReconnectTrigger);
+    window.addEventListener('online', onReconnectTrigger);
+    document.addEventListener('visibilitychange', onReconnectTrigger);
     return () => {
       cancelled = true;
+      if (retryTimerId) window.clearTimeout(retryTimerId);
+      window.removeEventListener('focus', onReconnectTrigger);
+      window.removeEventListener('online', onReconnectTrigger);
+      document.removeEventListener('visibilitychange', onReconnectTrigger);
     };
   }, [authReady, session, firebaseUser, schoolToken]);
 
@@ -311,6 +412,18 @@ export default function App() {
     let retryAttempts = 0;
 
     const fbUser = activeSyncAuth.kind === 'firebase' ? activeSyncAuth.user : null;
+    const isGoogleVerified = Boolean(firebaseUserRef.current?.emailVerified === true);
+
+    const resolveFallbackScope = (): HybridSyncScope => {
+      if (activeSyncAuth.kind === 'school') {
+        return { kind: 'school', isAdmin: activeSyncAuth.role === 'admin' };
+      }
+      const emailLower = fbUser ? normalizeEmailKey(fbUser.email) : '';
+      return {
+        kind: emailLower === BOOTSTRAP_ADMIN_EMAIL ? 'school' : 'workspace',
+        isAdmin: emailLower === BOOTSTRAP_ADMIN_EMAIL || fbUser?.emailVerified === true,
+      };
+    };
 
     const restoreAutoSession = (resolvedScope: HybridSyncScope) => {
       if (!fbUser) return;
@@ -373,6 +486,38 @@ export default function App() {
       return fallback?.id ?? '';
     };
 
+    const applyFullCloudPayload = async (
+      cloudPayload: HybridCloudPayload,
+      fallbackScope: HybridSyncScope
+    ) => {
+      initialSynced = true;
+      const resolvedScope: HybridSyncScope = cloudPayload.scope ?? fallbackScope;
+      setSyncScope(resolvedScope);
+
+      if (!cloudPayload.hasWorkspace) {
+        const pushRes = await bootstrapWorkspaceToHybridCloud(activeSyncAuth, dbRef.current);
+        if (cancelled) return;
+        lastSyncTimeRef.current = pushRes.serverTime ?? cloudPayload.serverTime;
+      } else {
+        const userIdForMerge = resolveCurrentUserId(resolvedScope);
+        const reconciled = reconcileInitialHybridSync(dbRef.current, cloudPayload, {
+          isAdmin: resolvedScope.isAdmin,
+          userId: userIdForMerge,
+        });
+        updateDatabase(() => reconciled.mergedDb);
+        lastSyncTimeRef.current = cloudPayload.serverTime;
+
+        if (reconciled.hasUnpushed) {
+          const pushRes = await pushUnpushedToHybridCloud(activeSyncAuth, reconciled.unpushed);
+          if (!cancelled && pushRes.serverTime) {
+            lastSyncTimeRef.current = pushRes.serverTime;
+          }
+        }
+      }
+
+      restoreAutoSession(resolvedScope);
+    };
+
     const attemptInitialHydration = async (fallbackScope: HybridSyncScope): Promise<void> => {
       try {
         await flushPendingHybridMutations(activeSyncAuth);
@@ -397,9 +542,10 @@ export default function App() {
         if (initial.unavailable || !initial.data) {
           setSyncScope(fallbackScope);
           restoreAutoSession(fallbackScope);
-          if (retryAttempts < 3 && !cancelled) {
-            retryAttempts += 1;
-            const delayMs = retryAttempts * 8000;
+          retryAttempts += 1;
+          const delayMs = Math.min(15000, Math.max(4000, retryAttempts * 4000));
+          if (!cancelled) {
+            if (retryTimerId) window.clearTimeout(retryTimerId);
             retryTimerId = window.setTimeout(() => {
               if (!cancelled && !initialSynced) {
                 void attemptInitialHydration(fallbackScope);
@@ -409,32 +555,7 @@ export default function App() {
           return;
         }
 
-        initialSynced = true;
-        const resolvedScope: HybridSyncScope = initial.data.scope ?? fallbackScope;
-        setSyncScope(resolvedScope);
-
-        if (!initial.data.hasWorkspace) {
-          const pushRes = await bootstrapWorkspaceToHybridCloud(activeSyncAuth, dbRef.current);
-          if (cancelled) return;
-          lastSyncTimeRef.current = pushRes.serverTime ?? initial.data.serverTime;
-        } else {
-          const userIdForMerge = resolveCurrentUserId(resolvedScope);
-          const reconciled = reconcileInitialHybridSync(dbRef.current, initial.data, {
-            isAdmin: resolvedScope.isAdmin,
-            userId: userIdForMerge,
-          });
-          updateDatabase(() => reconciled.mergedDb);
-          lastSyncTimeRef.current = initial.data.serverTime;
-
-          if (reconciled.hasUnpushed) {
-            const pushRes = await pushUnpushedToHybridCloud(activeSyncAuth, reconciled.unpushed);
-            if (!cancelled && pushRes.serverTime) {
-              lastSyncTimeRef.current = pushRes.serverTime;
-            }
-          }
-        }
-
-        restoreAutoSession(resolvedScope);
+        await applyFullCloudPayload(initial.data, fallbackScope);
       } catch (err) {
         console.warn('Initial hybrid cloud sync notice:', err);
         if (!cancelled) {
@@ -465,9 +586,12 @@ export default function App() {
             break;
           }
           if (!delta.configured || delta.unavailable || !delta.data) break;
-          initialSynced = true;
-          updateDatabase((prev) => mergeHybridPayload(prev, delta.data!));
-          lastSyncTimeRef.current = delta.data.serverTime;
+          if (!initialSynced || !lastSyncTimeRef.current || !delta.data.incremental) {
+            await applyFullCloudPayload(delta.data, resolveFallbackScope());
+          } else {
+            updateDatabase((prev) => mergeHybridPayload(prev, delta.data!));
+            lastSyncTimeRef.current = delta.data.serverTime;
+          }
         } while (pendingPull && !cancelled);
       } catch (err) {
         console.warn('Hybrid incremental sync warning:', err);
@@ -477,20 +601,13 @@ export default function App() {
     };
 
     const startHybridSync = async () => {
-      const emailLower = fbUser ? normalizeEmailKey(fbUser.email) : '';
-      const fallbackScope: HybridSyncScope =
-        activeSyncAuth.kind === 'school'
-          ? { kind: 'school', isAdmin: activeSyncAuth.role === 'admin' }
-          : {
-              kind: emailLower === BOOTSTRAP_ADMIN_EMAIL ? 'school' : 'workspace',
-              isAdmin: emailLower === BOOTSTRAP_ADMIN_EMAIL || fbUser?.emailVerified === true,
-            };
+      const fallbackScope = resolveFallbackScope();
       const syncStartedAtMs = Date.now();
 
       await attemptInitialHydration(fallbackScope);
       if (cancelled) return;
 
-      if (fbUser?.emailVerified === true) {
+      if (isGoogleVerified) {
         unsubSignal = subscribeToGlobalSyncSignal({
           initialSyncCompletedAtMs: syncStartedAtMs,
           onRemoteChange: () => {
@@ -509,7 +626,7 @@ export default function App() {
     const triggerAutoResync = () => {
       if (cancelled || document.visibilityState === 'hidden') return;
       const now = Date.now();
-      if (now - lastAutoResyncMs < 3000) return;
+      if (now - lastAutoResyncMs < 1200) return;
       lastAutoResyncMs = now;
       void runIncrementalPull();
     };
@@ -526,10 +643,15 @@ export default function App() {
     const onFocus = () => {
       triggerAutoResync();
     };
+    const onPageShow = () => {
+      lastAutoResyncMs = 0;
+      triggerAutoResync();
+    };
 
-    const pollIntervalMs = activeSyncAuth.kind === 'school' ? 10000 : 20000;
+    const pollIntervalMs = activeSyncAuth.kind === 'school' ? 5000 : 12000;
     window.addEventListener('focus', onFocus);
     window.addEventListener('online', onOnline);
+    window.addEventListener('pageshow', onPageShow);
     document.addEventListener('visibilitychange', onVisibility);
     const heartbeatId = window.setInterval(() => {
       if (document.visibilityState === 'visible' && navigator.onLine !== false) {
@@ -543,10 +665,11 @@ export default function App() {
       if (unsubSignal) unsubSignal();
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('pageshow', onPageShow);
       document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(heartbeatId);
     };
-  }, [authReady, activeSyncAuth, updateDatabase]);
+  }, [authReady, activeSyncAuth, firebaseUser?.emailVerified, updateDatabase]);
 
   // Keep active session synchronized with cloud teacher mapping & active status
   useEffect(() => {
@@ -605,6 +728,11 @@ export default function App() {
           : [...prev.users, user],
       };
     });
+
+    if (firebaseUserRef.current) {
+      void logoutFirebase().catch(() => undefined);
+      setFirebaseUser(null);
+    }
 
     const tokenToStore = nextSchoolToken ?? null;
     saveStoredSchoolToken(tokenToStore);
@@ -782,6 +910,7 @@ export default function App() {
   const handleSafeRecover = async () => {
     saveStoredSchoolToken(null);
     setSchoolToken(null);
+    clearPendingHybridMutations();
     const fresh = await resetAllStorageToFactory();
     setDb(fresh);
     setSession(null);
@@ -803,15 +932,13 @@ export default function App() {
         : prev.users.map((u) => (u.id === teacher.id ? teacher : u)),
       activities: appendActivity(prev, session, activity.description, activity),
     }));
-    const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth) {
-      void saveTeacherToHybridCloud(
-        syncAuth,
-        teacher,
-        prevTeacher?.googleEmail,
-        activity
-      ).catch((err) => console.warn('Hybrid teacher sync error:', err));
-    }
+    void saveTeacherToHybridCloud(
+      activeSyncAuthRef.current,
+      teacher,
+      prevTeacher?.googleEmail,
+      activity,
+      { queueIfUnauthenticated: true }
+    ).catch((err) => console.warn('Hybrid teacher sync error:', err));
   };
 
   const handleDeleteTeacher = (userId: string) => {
@@ -827,11 +954,13 @@ export default function App() {
           : prev.activities,
       };
     });
-    const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth && target) {
-      void deleteTeacherFromHybridCloud(syncAuth, userId, target.googleEmail).catch((err) =>
-        console.warn('Hybrid teacher delete error:', err)
-      );
+    if (target) {
+      void deleteTeacherFromHybridCloud(
+        activeSyncAuthRef.current,
+        userId,
+        target.googleEmail,
+        { queueIfUnauthenticated: true }
+      ).catch((err) => console.warn('Hybrid teacher delete error:', err));
     }
   };
 
@@ -848,12 +977,12 @@ export default function App() {
         : prev.students.map((s) => (s.id === student.id ? student : s)),
       activities: appendActivity(prev, session, activity.description, activity),
     }));
-    const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth) {
-      void saveStudentToHybridCloud(syncAuth, student, activity).catch((err) =>
-        console.warn('Hybrid student sync error:', err)
-      );
-    }
+    void saveStudentToHybridCloud(
+      activeSyncAuthRef.current,
+      student,
+      activity,
+      { queueIfUnauthenticated: true }
+    ).catch((err) => console.warn('Hybrid student sync error:', err));
   };
 
   const handleBulkUpsertStudents = (
@@ -896,21 +1025,27 @@ export default function App() {
     }));
 
     const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth) {
-      if (sheetMeta) {
-        void saveSheetLinkToHybridCloud(syncAuth, {
+    if (sheetMeta) {
+      void saveSheetLinkToHybridCloud(
+        syncAuth,
+        {
           id: `link_students_${sheetMeta.spreadsheetId}`,
           spreadsheetId: sheetMeta.spreadsheetId,
           title: sheetMeta.title,
           sheetTitle: sheetMeta.sheetTitle,
           kind: 'students',
-        }).catch((err) => console.warn('Hybrid sheet link error:', err));
-      }
-      if (upsertedList.length > 0) {
-        void saveStudentsBatchToHybridCloud(syncAuth, upsertedList, activity).catch((err) =>
-          console.warn('Hybrid bulk student sync error:', err)
-        );
-      }
+        },
+        undefined,
+        { queueIfUnauthenticated: true }
+      ).catch((err) => console.warn('Hybrid sheet link error:', err));
+    }
+    if (upsertedList.length > 0) {
+      void saveStudentsBatchToHybridCloud(
+        syncAuth,
+        upsertedList,
+        activity,
+        { queueIfUnauthenticated: true }
+      ).catch((err) => console.warn('Hybrid bulk student sync error:', err));
     }
   };
 
@@ -920,12 +1055,11 @@ export default function App() {
       ...prev,
       students: prev.students.filter((s) => s.id !== studentId),
     }));
-    const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth) {
-      void deleteStudentsFromHybridCloud(syncAuth, [studentId]).catch((err) =>
-        console.warn('Hybrid student delete error:', err)
-      );
-    }
+    void deleteStudentsFromHybridCloud(
+      activeSyncAuthRef.current,
+      [studentId],
+      { queueIfUnauthenticated: true }
+    ).catch((err) => console.warn('Hybrid student delete error:', err));
   };
 
   const handlePromoteOrDeleteClass = (
@@ -954,17 +1088,19 @@ export default function App() {
       activities: appendActivity(prev, session, activity.description, activity),
     }));
     const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth && affected.length > 0) {
+    if (affected.length > 0) {
       if (action === 'delete') {
         void deleteStudentsFromHybridCloud(
           syncAuth,
-          affected.map((s) => s.id)
+          affected.map((s) => s.id),
+          { queueIfUnauthenticated: true }
         ).catch((err) => console.warn('Hybrid class delete error:', err));
       } else if (targetClass) {
         void saveStudentsBatchToHybridCloud(
           syncAuth,
           affected.map((s) => ({ ...s, className: targetClass })),
-          activity
+          activity,
+          { queueIfUnauthenticated: true }
         ).catch((err) => console.warn('Hybrid class promote error:', err));
       }
     }
@@ -981,15 +1117,13 @@ export default function App() {
       schoolSettings: updated,
       activities: appendActivity(prev, session, activity.description, activity),
     }));
-    const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth) {
-      void saveWorkspaceToHybridCloud(
-        syncAuth,
-        updated,
-        dbRef.current.appearance,
-        activity
-      ).catch((err) => console.warn('Hybrid school settings sync error:', err));
-    }
+    void saveWorkspaceToHybridCloud(
+      activeSyncAuthRef.current,
+      updated,
+      dbRef.current.appearance,
+      activity,
+      { queueIfUnauthenticated: true }
+    ).catch((err) => console.warn('Hybrid school settings sync error:', err));
   };
 
   const handleUpdateAdminCredentials = (
@@ -1009,12 +1143,13 @@ export default function App() {
     setSession(updatedSession);
     saveSessionSafely(updatedSession);
 
-    const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth && currentUser) {
+    if (currentUser) {
       void saveTeacherToHybridCloud(
-        syncAuth,
+        activeSyncAuthRef.current,
         { ...currentUser, username, password, fullName },
-        currentUser.googleEmail
+        currentUser.googleEmail,
+        undefined,
+        { queueIfUnauthenticated: true }
       ).catch((err) => console.warn('Hybrid admin credentials sync error:', err));
     }
   };
@@ -1023,17 +1158,15 @@ export default function App() {
     saveDatabaseSafely(nextDb);
     setDb(nextDb);
     setSelectedExamId(nextDb.exams[0]?.id ?? '');
-    const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth) {
-      void pushAllToHybridCloud(syncAuth, nextDb).catch((err) =>
-        console.warn('Hybrid restore sync error:', err)
-      );
-    }
+    void pushAllToHybridCloud(activeSyncAuthRef.current, nextDb, {
+      queueIfUnauthenticated: Boolean(session),
+    }).catch((err) => console.warn('Hybrid restore sync error:', err));
   };
 
   const handleFactoryReset = async () => {
     saveStoredSchoolToken(null);
     setSchoolToken(null);
+    clearPendingHybridMutations();
     const fresh = await resetAllStorageToFactory();
     setDb(fresh);
     setSelectedExamId(fresh.exams[0]?.id ?? '');
@@ -1056,12 +1189,12 @@ export default function App() {
     }));
     setSelectedExamId(exam.id);
     setOpenCreateExam(false);
-    const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth) {
-      void saveExamToHybridCloud(syncAuth, exam, activity).catch((err) =>
-        console.warn('Hybrid exam sync error:', err)
-      );
-    }
+    void saveExamToHybridCloud(
+      activeSyncAuthRef.current,
+      exam,
+      activity,
+      { queueIfUnauthenticated: true }
+    ).catch((err) => console.warn('Hybrid exam sync error:', err));
   };
 
   const handleDeleteExam = (examId: string) => {
@@ -1071,12 +1204,11 @@ export default function App() {
       exams: prev.exams.filter((e) => e.id !== examId),
       scanResults: prev.scanResults.filter((r) => r.examId !== examId),
     }));
-    const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth) {
-      void deleteExamFromHybridCloud(syncAuth, examId).catch((err) =>
-        console.warn('Hybrid exam delete error:', err)
-      );
-    }
+    void deleteExamFromHybridCloud(
+      activeSyncAuthRef.current,
+      examId,
+      { queueIfUnauthenticated: true }
+    ).catch((err) => console.warn('Hybrid exam delete error:', err));
   };
 
   const handleSaveScanResult = (result: ScanResult, replaceExistingId?: string) => {
@@ -1095,12 +1227,12 @@ export default function App() {
         activities: appendActivity(prev, session, activity.description, activity),
       };
     });
-    const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth) {
-      void saveScanResultToHybridCloud(syncAuth, result, activity).catch((err) =>
-        console.warn('Hybrid scan result sync error:', err)
-      );
-    }
+    void saveScanResultToHybridCloud(
+      activeSyncAuthRef.current,
+      result,
+      activity,
+      { queueIfUnauthenticated: true }
+    ).catch((err) => console.warn('Hybrid scan result sync error:', err));
   };
 
   const handleDeleteScanResult = (resultId: string) => {
@@ -1109,12 +1241,11 @@ export default function App() {
       ...prev,
       scanResults: prev.scanResults.filter((r) => r.id !== resultId),
     }));
-    const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth) {
-      void deleteScanResultFromHybridCloud(syncAuth, resultId).catch((err) =>
-        console.warn('Hybrid scan delete error:', err)
-      );
-    }
+    void deleteScanResultFromHybridCloud(
+      activeSyncAuthRef.current,
+      resultId,
+      { queueIfUnauthenticated: true }
+    ).catch((err) => console.warn('Hybrid scan delete error:', err));
   };
 
   const handleGoogleSheetExported = (
@@ -1130,21 +1261,19 @@ export default function App() {
         activities: appendActivity(prev, session, activity.description, activity),
       }));
     }
-    const syncAuth = activeSyncAuthRef.current;
-    if (syncAuth) {
-      void saveSheetLinkToHybridCloud(
-        syncAuth,
-        {
-          id: `link_results_${meta.spreadsheetId}`,
-          spreadsheetId: meta.spreadsheetId,
-          spreadsheetUrl: meta.spreadsheetUrl,
-          title: meta.title,
-          kind: 'results',
-          examId,
-        },
-        activity
-      ).catch((err) => console.warn('Hybrid sheet link error:', err));
-    }
+    void saveSheetLinkToHybridCloud(
+      activeSyncAuthRef.current,
+      {
+        id: `link_results_${meta.spreadsheetId}`,
+        spreadsheetId: meta.spreadsheetId,
+        spreadsheetUrl: meta.spreadsheetUrl,
+        title: meta.title,
+        kind: 'results',
+        examId,
+      },
+      activity,
+      { queueIfUnauthenticated: Boolean(session) }
+    ).catch((err) => console.warn('Hybrid sheet link error:', err));
   };
 
   const masterClasses = useMemo(
@@ -1260,16 +1389,21 @@ export default function App() {
             </ErrorBoundary>
           )}
 
-          {adminMenuId === 'settings' && currentTeacherAccount && (
-            <SchoolSettingsPanel
-              settings={db.schoolSettings}
-              appearance={activeAppearance}
-              adminUser={currentTeacherAccount}
-              onSaveSettings={handleSaveSchoolSettings}
-              onUpdateAppearance={handleUpdateAppearance}
-              onUpdateAdminCredentials={handleUpdateAdminCredentials}
-            />
-          )}
+          {adminMenuId === 'settings' &&
+            (currentTeacherAccount ?? db.users.find((u) => u.role === 'admin') ?? db.users[0]) && (
+              <SchoolSettingsPanel
+                settings={db.schoolSettings}
+                appearance={activeAppearance}
+                adminUser={
+                  (currentTeacherAccount ??
+                    db.users.find((u) => u.role === 'admin') ??
+                    db.users[0])!
+                }
+                onSaveSettings={handleSaveSchoolSettings}
+                onUpdateAppearance={handleUpdateAppearance}
+                onUpdateAdminCredentials={handleUpdateAdminCredentials}
+              />
+            )}
 
           {adminMenuId === 'backup' && (
             <BackupRestorePanel
@@ -1365,11 +1499,13 @@ export default function App() {
                       return e;
                     }),
                   }));
-                  const syncAuth = activeSyncAuthRef.current;
-                  if (syncAuth && updatedExam) {
-                    void saveExamToHybridCloud(syncAuth, updatedExam).catch((err) =>
-                      console.warn('Hybrid paper size sync error:', err)
-                    );
+                  if (updatedExam) {
+                    void saveExamToHybridCloud(
+                      activeSyncAuthRef.current,
+                      updatedExam,
+                      undefined,
+                      { queueIfUnauthenticated: Boolean(session) }
+                    ).catch((err) => console.warn('Hybrid paper size sync error:', err));
                   }
                 }}
                 school={db.schoolSettings}

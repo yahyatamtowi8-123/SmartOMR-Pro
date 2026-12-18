@@ -231,6 +231,7 @@ export async function resetAllStorageToFactory(): Promise<AppDatabase> {
     window.localStorage.removeItem(LEGACY_DB_STORAGE_KEY);
     window.localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
     window.sessionStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    window.localStorage.removeItem('smartomr_hybrid_pending_queue_v1');
   } catch {
     // Ignore legacy cleanup errors
   }

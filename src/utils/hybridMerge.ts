@@ -154,7 +154,13 @@ export function mergeHybridPayload(
   };
 
   if (!payload.incremental) {
-    if (!payload.hasWorkspace && payload.teachers.length === 0 && payload.students.length === 0) {
+    if (
+      !payload.hasWorkspace &&
+      payload.teachers.length === 0 &&
+      payload.students.length === 0 &&
+      payload.exams.length === 0 &&
+      payload.scanResults.length === 0
+    ) {
       return prev;
     }
 
@@ -170,7 +176,11 @@ export function mergeHybridPayload(
       students: payload.students.filter((s) => !delStudents.has(s.id)),
       exams: payload.exams.filter((e) => !delExams.has(e.id)),
       scanResults: payload.scanResults.filter((r) => !delResults.has(r.id)),
-      activities: payload.activities.length > 0 ? payload.activities.slice(0, 40) : prev.activities,
+      activities: payload.hasWorkspace
+        ? payload.activities.slice(0, 40)
+        : payload.activities.length > 0
+        ? payload.activities.slice(0, 40)
+        : prev.activities,
     };
   }
 

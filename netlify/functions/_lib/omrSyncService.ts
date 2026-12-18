@@ -379,7 +379,7 @@ async function upsertWorkspace(
     ) VALUES (
       $1, $2, $3, $4, $5, $6,
       $7, $8, $9, $10,
-      $11, $12, $13, $14::jsonb, NOW(), NOW()
+      $11, $12, $13, $14::jsonb, NOW(), clock_timestamp()
     )
     ON CONFLICT (scope_key) DO UPDATE SET
       school_name = EXCLUDED.school_name,
@@ -481,11 +481,11 @@ async function upsertTeacher(
     } else {
       await client.query(
         `INSERT INTO school_members (school_id, email, role, full_name, added_by_uid, updated_at)
-         VALUES ($1, $2, $3, $4, $5, NOW())
+         VALUES ($1, $2, $3, $4, $5, clock_timestamp())
          ON CONFLICT (school_id, email) DO UPDATE SET
            role = EXCLUDED.role,
            full_name = EXCLUDED.full_name,
-           updated_at = NOW()`,
+           updated_at = clock_timestamp()`,
         [SHARED_SCHOOL_ID, googleEmail, role, fullName, scope.uid]
       );
     }
@@ -502,7 +502,7 @@ async function upsertStudent(
   await client.query(
     `INSERT INTO students (
       id, scope_key, owner_uid, nisn, name, class_name, gender, created_at, updated_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), clock_timestamp())
     ON CONFLICT (scope_key, id) DO UPDATE SET
       nisn = EXCLUDED.nisn,
       name = EXCLUDED.name,
@@ -702,14 +702,14 @@ async function upsertSheetLink(
   await client.query(
     `INSERT INTO sheet_links (
       id, scope_key, owner_uid, spreadsheet_id, spreadsheet_url, title, sheet_title, kind, exam_id, updated_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp())
     ON CONFLICT (scope_key, id) DO UPDATE SET
       spreadsheet_url = EXCLUDED.spreadsheet_url,
       title = EXCLUDED.title,
       sheet_title = EXCLUDED.sheet_title,
       kind = EXCLUDED.kind,
       exam_id = EXCLUDED.exam_id,
-      updated_at = NOW()`,
+      updated_at = clock_timestamp()`,
     [
       id,
       scope.scopeKey,
@@ -732,7 +732,7 @@ async function upsertActivity(
   const id = assertValidId(activity.id, 'ID aktivitas');
   await client.query(
     `INSERT INTO activities (id, scope_key, actor_name, actor_role, description, timestamp, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6::timestamptz, NOW())
+     VALUES ($1, $2, $3, $4, $5, $6::timestamptz, clock_timestamp())
      ON CONFLICT (scope_key, id) DO NOTHING`,
     [
       id,
@@ -745,7 +745,10 @@ async function upsertActivity(
   );
 }
 
-export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<HttpSyncResponse> {
+export async function handleOmrSyncHttpRequest(
+  req: HttpSyncRequest,
+  allowPoolRetry = true
+): Promise<HttpSyncResponse> {
   if (!isPostgresConfigured()) {
     return {
       status: 503,
@@ -756,6 +759,8 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
     };
   }
 
+  const hadExistingPool = Boolean(globalThis._omrPgPool);
+  const startedAtMs = Date.now();
   try {
     const pool = getPool();
     await ensureSchema(pool);
@@ -1222,7 +1227,7 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
           ]);
           for (const id of ids) {
             await client.query(
-              'INSERT INTO sync_deletions (scope_key, entity_type, entity_id) VALUES ($1, $2, $3)',
+              'INSERT INTO sync_deletions (scope_key, entity_type, entity_id, deleted_at) VALUES ($1, $2, $3, clock_timestamp())',
               [scope.scopeKey, 'teacher', id]
             );
           }
@@ -1233,7 +1238,7 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
           ]);
           for (const id of ids) {
             await client.query(
-              'INSERT INTO sync_deletions (scope_key, entity_type, entity_id) VALUES ($1, $2, $3)',
+              'INSERT INTO sync_deletions (scope_key, entity_type, entity_id, deleted_at) VALUES ($1, $2, $3, clock_timestamp())',
               [scope.scopeKey, 'student', id]
             );
           }
@@ -1248,7 +1253,7 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
           );
           for (const row of childResults.rows) {
             await client.query(
-              'INSERT INTO sync_deletions (scope_key, entity_type, entity_id) VALUES ($1, $2, $3)',
+              'INSERT INTO sync_deletions (scope_key, entity_type, entity_id, deleted_at) VALUES ($1, $2, $3, clock_timestamp())',
               [scope.scopeKey, 'scan_result', row.id]
             );
           }
@@ -1258,7 +1263,7 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
           ]);
           for (const id of ids) {
             await client.query(
-              'INSERT INTO sync_deletions (scope_key, entity_type, entity_id) VALUES ($1, $2, $3)',
+              'INSERT INTO sync_deletions (scope_key, entity_type, entity_id, deleted_at) VALUES ($1, $2, $3, clock_timestamp())',
               [scope.scopeKey, 'exam', id]
             );
           }
@@ -1269,7 +1274,7 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
           );
           for (const id of ids) {
             await client.query(
-              'INSERT INTO sync_deletions (scope_key, entity_type, entity_id) VALUES ($1, $2, $3)',
+              'INSERT INTO sync_deletions (scope_key, entity_type, entity_id, deleted_at) VALUES ($1, $2, $3, clock_timestamp())',
               [scope.scopeKey, 'scan_result', id]
             );
           }
@@ -1303,6 +1308,9 @@ export async function handleOmrSyncHttpRequest(req: HttpSyncRequest): Promise<Ht
     }
     if (isDatabaseConnectivityError(err)) {
       await resetPool();
+      if (allowPoolRetry && (hadExistingPool || Date.now() - startedAtMs < 2500)) {
+        return handleOmrSyncHttpRequest(req, false);
+      }
       console.warn(
         'Cloud SQL OMR sync connectivity warning:',
         err instanceof Error ? err.message : err

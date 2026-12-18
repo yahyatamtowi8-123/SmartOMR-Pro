@@ -25,7 +25,7 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
 const persistenceReady: Promise<void> =
-  typeof window !== 'undefined'
+  typeof window !== 'undefined' && typeof document !== 'undefined'
     ? setPersistence(auth, browserLocalPersistence).catch((err) => {
         console.warn('Firebase auth persistence warning:', err);
       })
@@ -96,7 +96,7 @@ export function handleFirestoreError(
 }
 
 async function testConnection(): Promise<void> {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {

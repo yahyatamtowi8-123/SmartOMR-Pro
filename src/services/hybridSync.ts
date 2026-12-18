@@ -74,9 +74,6 @@ export function toHybridAuth(
   session: AuthSession | null,
   schoolToken: string | null
 ): HybridAuthCredentials | null {
-  if (firebaseUser) {
-    return { kind: 'firebase', user: firebaseUser };
-  }
   if (session && schoolToken) {
     return {
       kind: 'school',
@@ -84,6 +81,9 @@ export function toHybridAuth(
       userId: session.userId,
       role: session.role,
     };
+  }
+  if (firebaseUser) {
+    return { kind: 'firebase', user: firebaseUser };
   }
   return null;
 }
@@ -174,7 +174,22 @@ function savePendingMutations(items: PendingMutationItem[]): void {
   }
 }
 
-function enqueuePendingMutation(method: 'POST' | 'PUT' | 'DELETE', body: Record<string, unknown>): void {
+export interface HybridMutationOptions {
+  queueIfUnauthenticated?: boolean;
+}
+
+export function clearPendingHybridMutations(): void {
+  savePendingMutations([]);
+}
+
+export function getPendingHybridMutationCount(): number {
+  return loadPendingMutations().length;
+}
+
+export function enqueuePendingMutation(
+  method: 'POST' | 'PUT' | 'DELETE',
+  body: Record<string, unknown>
+): void {
   const existing = loadPendingMutations();
   existing.push({
     id: `mut_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -189,7 +204,7 @@ export async function fetchPublicSchoolAppearance(): Promise<PublicAppearanceFet
   try {
     const timeoutSignal =
       typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-        ? AbortSignal.timeout(6000)
+        ? AbortSignal.timeout(10500)
         : undefined;
     response = await fetch(`${NETLIFY_SYNC_ENDPOINT}?mode=public`, {
       method: 'GET',
@@ -249,7 +264,7 @@ export async function loginWithSchoolCredentials(
   try {
     const timeoutSignal =
       typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-        ? AbortSignal.timeout(6000)
+        ? AbortSignal.timeout(10500)
         : undefined;
     response = await fetch(NETLIFY_SYNC_ENDPOINT, {
       method: 'POST',
@@ -326,9 +341,14 @@ export async function fetchHybridCloudData(
 
   let response: Response;
   try {
+    const timeoutSignal =
+      typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(10500)
+        : undefined;
     response = await fetch(url, {
       method: 'GET',
       cache: 'no-store',
+      signal: timeoutSignal,
       headers: {
         Authorization: authHeader,
         'Cache-Control': 'no-cache',
@@ -419,9 +439,14 @@ async function sendHybridRequest(
   body: Record<string, unknown>
 ): Promise<HybridMutationResult> {
   const authHeader = await buildAuthorizationHeader(credentials);
+  const timeoutSignal =
+    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(10500)
+      : undefined;
   const response = await fetch(NETLIFY_SYNC_ENDPOINT, {
     method,
     cache: 'no-store',
+    signal: timeoutSignal,
     headers: {
       Authorization: authHeader,
       'Content-Type': 'application/json',
@@ -492,16 +517,24 @@ export async function flushPendingHybridMutations(authInput: HybridAuthInput): P
 export async function mutateHybridAndSignal(
   authInput: HybridAuthInput,
   method: 'POST' | 'PUT' | 'DELETE',
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
   const credentials = normalizeAuthInput(authInput);
   if (!credentials) {
+    if (options?.queueIfUnauthenticated) {
+      enqueuePendingMutation(method, body);
+    }
     return { configured: false, synced: false, serverTime: null };
   }
 
   try {
     // First flush any previously queued mutations in order so updates never land out-of-order
     await flushPendingHybridMutations(credentials);
+    if (loadPendingMutations().length > 0) {
+      enqueuePendingMutation(method, body);
+      return { configured: true, synced: false, serverTime: null };
+    }
     return await sendHybridRequest(credentials, method, body);
   } catch (err) {
     const status = (err as { status?: number })?.status;
@@ -575,12 +608,18 @@ export function subscribeToGlobalSyncSignal(callbacks: {
 
 export async function pushAllToHybridCloud(
   authInput: HybridAuthInput,
-  appDb: AppDatabase
+  appDb: AppDatabase,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
-  return mutateHybridAndSignal(authInput, 'POST', {
-    action: 'sync_all',
-    db: appDb,
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'POST',
+    {
+      action: 'sync_all',
+      db: appDb,
+    },
+    options
+  );
 }
 
 export async function bootstrapWorkspaceToHybridCloud(
@@ -610,131 +649,197 @@ export async function saveWorkspaceToHybridCloud(
   authInput: HybridAuthInput,
   schoolSettings: SchoolSettings,
   appearance?: AppearanceSettings,
-  activity?: ActivityLog
+  activity?: ActivityLog,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
-  return mutateHybridAndSignal(authInput, 'PUT', {
-    action: 'upsert_workspace',
-    schoolSettings,
-    appearance,
-    activity,
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'PUT',
+    {
+      action: 'upsert_workspace',
+      schoolSettings,
+      appearance,
+      activity,
+    },
+    options
+  );
 }
 
 export async function saveAppearanceToHybridCloud(
   authInput: HybridAuthInput,
   schoolSettings: SchoolSettings,
-  appearance: AppearanceSettings
+  appearance: AppearanceSettings,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
   const { schoolLogoDataUrl: _omitLogo, ...restSchoolSettings } = schoolSettings;
-  return mutateHybridAndSignal(authInput, 'PUT', {
-    action: 'upsert_appearance',
-    schoolSettings: restSchoolSettings,
-    appearance,
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'PUT',
+    {
+      action: 'upsert_appearance',
+      schoolSettings: restSchoolSettings,
+      appearance,
+    },
+    options
+  );
 }
 
 export async function saveTeacherToHybridCloud(
   authInput: HybridAuthInput,
   teacher: UserAccount,
   previousGoogleEmail?: string,
-  activity?: ActivityLog
+  activity?: ActivityLog,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
-  return mutateHybridAndSignal(authInput, 'POST', {
-    action: 'upsert_teacher',
-    teacher,
-    previousGoogleEmail,
-    activity,
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'POST',
+    {
+      action: 'upsert_teacher',
+      teacher,
+      previousGoogleEmail,
+      activity,
+    },
+    options
+  );
 }
 
 export async function deleteTeacherFromHybridCloud(
   authInput: HybridAuthInput,
   teacherId: string,
-  googleEmail?: string
+  googleEmail?: string,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
-  return mutateHybridAndSignal(authInput, 'DELETE', {
-    entityType: 'teacher',
-    ids: [teacherId],
-    googleEmail,
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'DELETE',
+    {
+      entityType: 'teacher',
+      ids: [teacherId],
+      googleEmail,
+    },
+    options
+  );
 }
 
 export async function saveStudentToHybridCloud(
   authInput: HybridAuthInput,
   student: StudentRecord,
-  activity?: ActivityLog
+  activity?: ActivityLog,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
-  return mutateHybridAndSignal(authInput, 'POST', {
-    action: 'upsert_student',
-    student,
-    activity,
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'POST',
+    {
+      action: 'upsert_student',
+      student,
+      activity,
+    },
+    options
+  );
 }
 
 export async function saveStudentsBatchToHybridCloud(
   authInput: HybridAuthInput,
   students: StudentRecord[],
-  activity?: ActivityLog
+  activity?: ActivityLog,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
-  return mutateHybridAndSignal(authInput, 'POST', {
-    action: 'upsert_students_batch',
-    students,
-    activity,
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'POST',
+    {
+      action: 'upsert_students_batch',
+      students,
+      activity,
+    },
+    options
+  );
 }
 
 export async function deleteStudentsFromHybridCloud(
   authInput: HybridAuthInput,
-  ids: string[]
+  ids: string[],
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
-  return mutateHybridAndSignal(authInput, 'DELETE', {
-    entityType: 'student',
-    ids,
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'DELETE',
+    {
+      entityType: 'student',
+      ids,
+    },
+    options
+  );
 }
 
 export async function saveExamToHybridCloud(
   authInput: HybridAuthInput,
   exam: ExamConfig,
-  activity?: ActivityLog
+  activity?: ActivityLog,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
-  return mutateHybridAndSignal(authInput, 'POST', {
-    action: 'upsert_exam',
-    exam,
-    activity,
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'POST',
+    {
+      action: 'upsert_exam',
+      exam,
+      activity,
+    },
+    options
+  );
 }
 
 export async function deleteExamFromHybridCloud(
   authInput: HybridAuthInput,
-  examId: string
+  examId: string,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
-  return mutateHybridAndSignal(authInput, 'DELETE', {
-    entityType: 'exam',
-    ids: [examId],
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'DELETE',
+    {
+      entityType: 'exam',
+      ids: [examId],
+    },
+    options
+  );
 }
 
 export async function saveScanResultToHybridCloud(
   authInput: HybridAuthInput,
   result: ScanResult,
-  activity?: ActivityLog
+  activity?: ActivityLog,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
-  return mutateHybridAndSignal(authInput, 'POST', {
-    action: 'upsert_scan_result',
-    result,
-    activity,
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'POST',
+    {
+      action: 'upsert_scan_result',
+      result,
+      activity,
+    },
+    options
+  );
 }
 
 export async function deleteScanResultFromHybridCloud(
   authInput: HybridAuthInput,
-  resultId: string
+  resultId: string,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
-  return mutateHybridAndSignal(authInput, 'DELETE', {
-    entityType: 'scan_result',
-    ids: [resultId],
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'DELETE',
+    {
+      entityType: 'scan_result',
+      ids: [resultId],
+    },
+    options
+  );
 }
 
 export async function saveSheetLinkToHybridCloud(
@@ -748,11 +853,17 @@ export async function saveSheetLinkToHybridCloud(
     kind: 'students' | 'results';
     examId?: string;
   },
-  activity?: ActivityLog
+  activity?: ActivityLog,
+  options?: HybridMutationOptions
 ): Promise<HybridMutationResult> {
-  return mutateHybridAndSignal(authInput, 'POST', {
-    action: 'upsert_sheet_link',
-    link,
-    activity,
-  });
+  return mutateHybridAndSignal(
+    authInput,
+    'POST',
+    {
+      action: 'upsert_sheet_link',
+      link,
+      activity,
+    },
+    options
+  );
 }

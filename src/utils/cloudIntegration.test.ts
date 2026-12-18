@@ -136,4 +136,75 @@ test('automatic sync supports username/password school auth and public appearanc
   assert.ok(hybridClientTs.includes('School ${authInput.token}'));
 });
 
+test('omrSyncService uses clock_timestamp for sync_deletions and upserts with warm pool retry', () => {
+  const syncServiceTs = fs.readFileSync(
+    path.resolve(process.cwd(), 'netlify/functions/_lib/omrSyncService.ts'),
+    'utf8'
+  );
+
+  assert.ok(syncServiceTs.includes('allowPoolRetry = true'));
+  assert.ok(syncServiceTs.includes('if (allowPoolRetry && (hadExistingPool || Date.now() - startedAtMs < 2500))'));
+  assert.ok(
+    syncServiceTs.includes(
+      "INSERT INTO sync_deletions (scope_key, entity_type, entity_id, deleted_at) VALUES ($1, $2, $3, clock_timestamp())"
+    )
+  );
+  assert.ok(!syncServiceTs.includes('updated_at = NOW()'));
+});
+
+test('toHybridAuth keeps school token primary when Google is also connected and queues unauthenticated edits', async () => {
+  const storageMap = new Map<string, string>();
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window: unknown }).window = {
+    localStorage: {
+      getItem: (key: string) => storageMap.get(key) ?? null,
+      setItem: (key: string, val: string) => storageMap.set(key, val),
+      removeItem: (key: string) => storageMap.delete(key),
+    },
+  };
+
+  try {
+    const {
+      toHybridAuth,
+      mutateHybridAndSignal,
+      getPendingHybridMutationCount,
+      clearPendingHybridMutations,
+    } = await import('../services/hybridSync.ts');
+
+    const fakeFirebaseUser = { uid: 'fb-1', email: 'personal@gmail.com' } as never;
+    const fakeSession = {
+      userId: 'usr-admin-1',
+      username: 'admin',
+      role: 'admin' as const,
+      fullName: 'Administrator',
+      nip: '',
+      loggedInAt: '2026-12-17T00:00:00.000Z',
+    };
+
+    const resolved = toHybridAuth(fakeFirebaseUser, fakeSession, 'header.sig');
+    assert.equal(resolved?.kind, 'school');
+
+    clearPendingHybridMutations();
+    assert.equal(getPendingHybridMutationCount(), 0);
+
+    const queuedRes = await mutateHybridAndSignal(
+      null,
+      'POST',
+      { action: 'upsert_student', student: { id: 'std-1' } },
+      { queueIfUnauthenticated: true }
+    );
+    assert.equal(queuedRes.synced, false);
+    assert.equal(getPendingHybridMutationCount(), 1);
+
+    clearPendingHybridMutations();
+    assert.equal(getPendingHybridMutationCount(), 0);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
+
 
