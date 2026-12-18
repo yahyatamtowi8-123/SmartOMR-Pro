@@ -182,7 +182,7 @@ import { createRealtime } from "@neon/realtime/server"
 
 export const realtime = createRealtime({
   secret: process.env.NEON_REALTIME_SECRET!,
-  db: "neondb"
+  db: "<database-name>"
 })
 ```
 
@@ -270,7 +270,7 @@ import { drizzleAdapter } from "@neon/realtime-drizzle"
 
 export const realtime = createRealtime({
   secret: process.env.NEON_REALTIME_SECRET!,
-  db: "neondb",
+  db: "<database-name>",
   adapter: drizzleAdapter()
 })
 ```
